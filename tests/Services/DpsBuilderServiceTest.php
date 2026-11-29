@@ -96,6 +96,17 @@ final class DpsBuilderServiceTest extends TestCase
         $this->assertLessThanOrEqual(20, strlen($m[1]));
     }
 
+    public function testDhEmiTemFolgaEDCompetAcompanha(): void
+    {
+        $xml = $this->buildXml($this->config(DpsLayoutService::MODE_NT009), $this->clientePfSemEndereco(), '100.00');
+
+        $this->assertSame(1, preg_match('#<dhEmi>([^<]*)</dhEmi>#', $xml, $dh));
+        $this->assertSame(1, preg_match('#<dCompet>([^<]*)</dCompet>#', $xml, $dc));
+        $this->assertStringEndsWith('-03:00', $dh[1]);
+        $this->assertLessThanOrEqual(time() - \OpenNfse\Helpers\BrasiliaTime::FOLGA_DHEMI_SECONDS, (new \DateTimeImmutable($dh[1]))->getTimestamp());
+        $this->assertSame(substr($dh[1], 0, 10), $dc[1]);
+    }
+
     public function testVServMoedaAlwaysHasTwoDecimals(): void
     {
         Capsule::$rows['tblcurrencies'] = [(object) ['code' => 'USD']];

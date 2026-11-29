@@ -66,4 +66,39 @@ final class BrasiliaTimeTest extends TestCase
         $this->assertFalse(BrasiliaTime::isPaidAfterEmission('', '2026-10-01 10:00:00', self::UTC));
         $this->assertFalse(BrasiliaTime::isPaidAfterEmission('2026-10-01 10:00:00', '0000-00-00 00:00:00', self::UTC));
     }
+
+    public function testDpsEmissaoRecuaAFolgaEmBrasilia(): void
+    {
+        $agora = new \DateTimeImmutable('2026-11-29T21:37:55+00:00');
+        $emissao = BrasiliaTime::dpsEmissao($agora);
+
+        $this->assertSame('2026-11-29T18:35:55-03:00', $emissao['dhEmi']);
+        $this->assertSame('2026-11-29', $emissao['dCompet']);
+    }
+
+    public function testDpsEmissaoIndependeDoFusoDoInstante(): void
+    {
+        $agora = new \DateTimeImmutable('2026-11-30T09:37:55+12:00');
+
+        $this->assertSame('2026-11-29T18:35:55-03:00', BrasiliaTime::dpsEmissao($agora)['dhEmi']);
+    }
+
+    public function testDpsEmissaoNaViradaDoDiaUsaADataDoDhEmi(): void
+    {
+        // 00:01 em Brasília: com a folga, o dhEmi cai no dia anterior e o dCompet acompanha.
+        $emissao = BrasiliaTime::dpsEmissao(new \DateTimeImmutable('2026-12-01T00:01:00-03:00'));
+
+        $this->assertSame('2026-11-30T23:59:00-03:00', $emissao['dhEmi']);
+        $this->assertSame('2026-11-30', $emissao['dCompet']);
+    }
+
+    public function testDpsEmissaoSemInstanteFicaAntesDeAgora(): void
+    {
+        $emissao = BrasiliaTime::dpsEmissao();
+        $dhEmi = new \DateTimeImmutable($emissao['dhEmi']);
+
+        $this->assertStringEndsWith('-03:00', $emissao['dhEmi']);
+        $this->assertLessThanOrEqual(time() - BrasiliaTime::FOLGA_DHEMI_SECONDS, $dhEmi->getTimestamp());
+        $this->assertSame(substr($emissao['dhEmi'], 0, 10), $emissao['dCompet']);
+    }
 }

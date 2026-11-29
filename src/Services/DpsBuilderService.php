@@ -8,6 +8,7 @@ use OpenNfse\Exceptions\NfseModuleException;
 use OpenNfse\Exceptions\NfseValidationException;
 use OpenNfse\Helpers\AddonVersion;
 use OpenNfse\Helpers\BacenCurrency;
+use OpenNfse\Helpers\BrasiliaTime;
 use OpenNfse\Helpers\EnderecoParser;
 use WHMCS\Database\Capsule;
 
@@ -295,14 +296,16 @@ final class DpsBuilderService
         $layoutService = new DpsLayoutService();
         $layout = $layoutService->effectiveLayout($config);
 
+        $emissao = BrasiliaTime::dpsEmissao();
+
         $infDps = [
             '@attributes' => ['Id' => $idDps],
             'tpAmb' => $tpAmb,
-            'dhEmi' => (new \DateTimeImmutable('now'))->format('Y-m-d\TH:i:sP'),
+            'dhEmi' => $emissao['dhEmi'],
             'verAplic' => AddonVersion::verAplic(),
             'serie' => $serieDps,
             'nDPS' => (string) $numeroDps,
-            'dCompet' => date('Y-m-d'),
+            'dCompet' => $emissao['dCompet'],
             'tpEmit' => $tpEmit,
         ];
         // finNFSe só existe no leiaute da NT 009; a SDK também usa a presença
