@@ -1,12 +1,12 @@
 {
   "module": "OpenNfse",
-  "latest_version": "1.0.9",
-  "release_date": "2026-11-26",
-  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.9",
-  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.9",
-  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.9/OpenNfse-1.0.9.zip",
-  "package_sha256": "7be82d33f1a83c593ed246caab218b0980d43c5a78e85d1e559559c33090f978",
+  "latest_version": "1.0.10",
+  "release_date": "2026-11-29",
+  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.10",
+  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.10",
+  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.10/OpenNfse-1.0.10.zip",
+  "package_sha256": "5682b3ba06a4ea56581f51477fcdca97b0cc0e1996fe3b55d94b9da5b19d5883",
   "minimum_whmcs": "8.13.0",
   "minimum_php": "8.1",
-  "message": "A NT 009 passa a valer em produção em 07/12/2026, conforme o novo cronograma do Comitê Gestor. O modo automático do leiaute da DPS agora troca nessa data, e não mais em 01/12/2026. Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.9.zip do release."
+  "message": "Corrige a rejeição E0008: a data de emissão da DPS sai com 2 minutos de folga, porque o relógio da Sefin Nacional está atrasado. Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.10.zip do release."
 }
