@@ -163,11 +163,18 @@ final class LocalNfsePdfGenerator
         $piscofins = $tribFed->piscofins ?? null;
         $totTrib = $valoresDps->trib->totTrib ?? null;
 
-        $gIBSCBS = $ibsDps->valores->trib->gIBSCBS ?? null;
+        $tribIbsDps = $ibsDps->valores->trib ?? null;
+        $gIBSCBS = $tribIbsDps->gIBSCBS ?? null;
         $ibsValores = $ibsNfse->valores ?? null;
         $totCIBS = $ibsNfse->totCIBS ?? null;
-        $dest = $ibsDps->dest ?? null;
-        $indDest = (string)($ibsDps->indDest ?? '');
+        // NT 009: finNFSe, indDest e dest saíram do IBSCBS e foram para infDPS,
+        // e CST/cClassTrib saíram de gIBSCBS para IBSCBS/valores/trib. Notas
+        // antigas e novas convivem, então vale o que existir.
+        $dest = isset($dps->dest) ? $dps->dest : ($ibsDps->dest ?? null);
+        $indDest = $this->firstText($dps->indDest ?? null, $ibsDps->indDest ?? null);
+        $finNFSe = $this->firstText($dps->finNFSe ?? null, $ibsDps->finNFSe ?? null);
+        $cstIbsCbs = $this->firstText($tribIbsDps->CST ?? null, $gIBSCBS->CST ?? null);
+        $cClassTribIbsCbs = $this->firstText($tribIbsDps->cClassTrib ?? null, $gIBSCBS->cClassTrib ?? null);
 
         $this->data = [
             'chaveAcesso' => $chaveAcesso,
@@ -186,7 +193,7 @@ final class LocalNfsePdfGenerator
             'xOutInf' => (string)($infNFSe->xOutInf ?? ''),
             'tpAmb' => (string)($dps->tpAmb ?? ''),
             'tpEmit' => (string)($dps->tpEmit ?? ''),
-            'finNFSe' => (string)($ibsDps->finNFSe ?? ''),
+            'finNFSe' => $finNFSe,
             'ibsNfsePresent' => $ibsNfse !== null && $ibsNfse->count() > 0,
             'cLocEmi' => (string)($dps->cLocEmi ?? $emitCmun),
             'dps' => [
@@ -248,8 +255,8 @@ final class LocalNfsePdfGenerator
                 'piscofinsPresent' => $piscofins !== null && $piscofins->count() > 0,
             ],
             'ibscbs' => [
-                'CST' => (string)($gIBSCBS->CST ?? ''),
-                'cClassTrib' => (string)($gIBSCBS->cClassTrib ?? ''),
+                'CST' => $cstIbsCbs,
+                'cClassTrib' => $cClassTribIbsCbs,
                 'cIndOp' => (string)($ibsDps->cIndOp ?? ''),
                 'cLocalidadeIncid' => (string)($ibsNfse->cLocalidadeIncid ?? ''),
                 'xLocalidadeIncid' => (string)($ibsNfse->xLocalidadeIncid ?? ''),
@@ -1627,6 +1634,21 @@ final class LocalNfsePdfGenerator
         }
 
         return substr($digits, 0, 1) . '.' . substr($digits, 1, 4) . '.' . substr($digits, 5, 2) . '.' . substr($digits, 7);
+    }
+
+    /**
+     * Primeiro texto não vazio entre os nós informados (SimpleXML ou null).
+     */
+    private function firstText(...$nodes): string
+    {
+        foreach ($nodes as $node) {
+            $text = trim((string) ($node ?? ''));
+            if ($text !== '') {
+                return $text;
+            }
+        }
+
+        return '';
     }
 
     private function destinatarioEhTomador($toma, $dest): bool
