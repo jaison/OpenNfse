@@ -690,7 +690,11 @@ final class NfseService
             $notaId,
             'CONSULTA_DPS',
             json_encode(['idDps' => $idDps], JSON_UNESCAPED_UNICODE),
-            json_encode(['chaveAcesso' => $resp->chaveAcesso, 'erro' => $resp->errorMessage], JSON_UNESCAPED_UNICODE),
+            json_encode([
+                'chaveAcesso' => $resp->chaveAcesso,
+                'erro' => $resp->errorMessage,
+                'idDpsConsultado' => $resp->idDpsConsultado,
+            ], JSON_UNESCAPED_UNICODE),
             $correlationId
         );
 
