@@ -14,6 +14,21 @@ final class InvoiceEmailService
 {
     private const EMAIL_TEMPLATE_NAME = 'OpenNfse - Envio de NFS-e';
 
+    /** @var callable|null substitui sendmessage() do WHMCS (testes) */
+    private $sendMessage;
+
+    /** @var callable|null substitui o envio direto pelo provedor de e-mail (testes) */
+    private $providerSender;
+
+    private string $templateClass;
+
+    public function __construct(?callable $sendMessage = null, ?callable $providerSender = null, ?string $templateClass = null)
+    {
+        $this->sendMessage = $sendMessage;
+        $this->providerSender = $providerSender;
+        $this->templateClass = $templateClass ?? \WHMCS\Mail\Template::class;
+    }
+
     public function sendToClient(int $invoiceId): void
     {
         if ($invoiceId <= 0) {
@@ -52,12 +67,11 @@ final class InvoiceEmailService
             throw new NfseModuleException('Falha ao preparar anexo temporário do PDF.');
         }
 
+        $xmlTempPath = null;
         $invoice = $invoiceRepo->getInvoice($invoiceId);
         $templateData = (new EmailTemplateService())->buildNfseEmail($invoice, $nota, $invoiceId);
         $invoiceNumber = (string) ($templateData['invoice_number'] ?? $invoiceId);
         $subject = (string) ($templateData['subject'] ?? ('NFS-e Fatura #' . $invoiceNumber));
-        $message = (string) ($templateData['message'] ?? '');
-        $plainTextMessage = trim((string) ($templateData['plain_text_message'] ?? ''));
         $client = $this->getClientForInvoice($invoice);
 
         $notaId = (int) ($nota['id'] ?? 0);
@@ -85,101 +99,25 @@ final class InvoiceEmailService
                 throw new NfseModuleException('Falha ao ler o XML da NFS-e.');
             }
 
-            $transport = 'whmcs_provider';
-            $providerSent = $this->sendViaWhmcsProvider(
-                $client,
-                $subject,
-                $message,
-                $plainTextMessage,
-                [
-                    [
-                        'filename' => basename($xmlAbsPath),
-                        'data' => $xmlBytes,
-                    ],
-                    [
-                        'filename' => $pdfFilename,
-                        'data' => $pdfBytes,
-                    ],
-                ],
-                $notaId > 0 ? $notaId : null,
-                $logRepo
-            );
-
-            if ($providerSent) {
-                $logRepo->insert(
-                    $notaId > 0 ? $notaId : null,
-                    'EMAIL_NFSE_RESPONSE',
-                    null,
-                    json_encode(['result' => 'success', 'invoiceid' => $invoiceId, 'transport' => $transport], JSON_UNESCAPED_UNICODE)
-                );
-                $this->cancelPendingAutomaticRetry($notaRepo, $invoiceId);
-                return;
+            // Cópia temporária do XML: o arquivo armazenado nunca é entregue ao mailer do WHMCS.
+            $xmlTempPath = tempnam(sys_get_temp_dir(), 'opennfse_xml_');
+            if ($xmlTempPath === false || file_put_contents($xmlTempPath, $xmlBytes) === false) {
+                throw new NfseModuleException('Falha ao preparar anexo temporário do XML.');
             }
-
-            if (!function_exists('sendmessage')) {
-                throw new NfseModuleException('Função sendmessage() não está disponível no WHMCS.');
-            }
-
-            $this->ensureNativeEmailTemplate();
 
             $attachments = [
-                [
-                    'filepath' => $xmlAbsPath,
-                    'filename' => basename($xmlAbsPath),
-                    'displayname' => basename($xmlAbsPath),
-                ],
-                [
-                    'filepath' => $pdfTempPath,
-                    'filename' => $pdfFilename,
-                    'displayname' => $pdfFilename,
-                ],
+                $this->buildAttachment(basename($xmlAbsPath), $xmlBytes, $xmlTempPath),
+                $this->buildAttachment($pdfFilename, $pdfBytes, $pdfTempPath),
             ];
 
-            $logRepo->insert(
-                $notaId > 0 ? $notaId : null,
-                'EMAIL_NFSE_MAILER_DEBUG',
-                json_encode([
-                    'transport' => 'sendmessage',
-                    'stage' => 'before_send',
-                    'template' => self::EMAIL_TEMPLATE_NAME,
-                    'invoice_id' => $invoiceId,
-                    'attachments' => $attachments,
-                ], JSON_UNESCAPED_UNICODE),
-                null
-            );
-
-            ob_start();
-            $result = sendmessage(
-                self::EMAIL_TEMPLATE_NAME,
+            $transport = $this->deliver(
                 $invoiceId,
-                [
-                    'nfse_subject' => $subject,
-                    'nfse_message' => $message,
-                ],
-                true,
-                $attachments
-            );
-            $sendmessageOutput = trim((string) ob_get_clean());
-
-            $logRepo->insert(
                 $notaId > 0 ? $notaId : null,
-                'EMAIL_NFSE_MAILER_DEBUG',
-                json_encode([
-                    'transport' => 'sendmessage',
-                    'stage' => 'after_send',
-                    'template' => self::EMAIL_TEMPLATE_NAME,
-                    'result_type' => gettype($result),
-                    'result' => $this->normalizeDebugValue($result),
-                    'displayresult_output' => $sendmessageOutput,
-                    'last_error' => $this->normalizeDebugValue(error_get_last()),
-                    'attachments' => $attachments,
-                ], JSON_UNESCAPED_UNICODE),
-                null
+                $client,
+                $templateData,
+                $attachments,
+                $logRepo
             );
-
-            if ($result === false) {
-                throw new NfseModuleException('sendmessage() retornou false ao tentar enviar o e-mail.');
-            }
         } catch (\Throwable $e) {
             $errorMessage = $e->getMessage() !== '' ? $e->getMessage() : 'Falha ao enviar e-mail pelo WHMCS.';
             $logRepo->insert($notaId > 0 ? $notaId : null, 'EMAIL_NFSE_RESPONSE', null, $errorMessage);
@@ -188,15 +126,162 @@ final class InvoiceEmailService
             if (is_file($pdfTempPath)) {
                 @unlink($pdfTempPath);
             }
+            if (is_string($xmlTempPath) && is_file($xmlTempPath)) {
+                @unlink($xmlTempPath);
+            }
         }
 
         $logRepo->insert(
             $notaId > 0 ? $notaId : null,
             'EMAIL_NFSE_RESPONSE',
             null,
-            json_encode(['result' => 'success', 'invoiceid' => $invoiceId, 'transport' => 'sendmessage'], JSON_UNESCAPED_UNICODE)
+            json_encode(['result' => 'success', 'invoiceid' => $invoiceId, 'transport' => $transport], JSON_UNESCAPED_UNICODE)
         );
         $this->cancelPendingAutomaticRetry($notaRepo, $invoiceId);
+    }
+
+    /**
+     * Envia o e-mail já preparado. O caminho principal é sendmessage() com o modelo nativo
+     * "OpenNfse - Envio de NFS-e" (tipo fatura), que aplica o cabeçalho/rodapé global do WHMCS
+     * e registra o envio no histórico de e-mails do cliente. O envio direto pelo provedor de
+     * e-mail do WHMCS só é usado quando sendmessage() não está disponível ou retorna false.
+     *
+     * Cada anexo carrega filename, displayname, data (bytes) e filepath (arquivo temporário),
+     * para funcionar com qualquer um dos formatos aceitos pelo WHMCS.
+     *
+     * @internal Público apenas para os testes; use sendToClient().
+     * @return string transporte usado: "sendmessage" ou "whmcs_provider"
+     */
+    public function deliver(int $invoiceId, ?int $notaId, array $client, array $templateData, array $attachments, LogRepository $logRepo): string
+    {
+        $invoiceNumber = (string) ($templateData['invoice_number'] ?? $invoiceId);
+        $subject = (string) ($templateData['subject'] ?? ('NFS-e Fatura #' . $invoiceNumber));
+        $message = (string) ($templateData['message'] ?? '');
+        $plainTextMessage = trim((string) ($templateData['plain_text_message'] ?? ''));
+
+        $sendMessage = $this->resolveSendMessage();
+        $nativeAvailable = $sendMessage !== null && class_exists($this->templateClass);
+
+        if ($nativeAvailable) {
+            // Modelo desativado gera erro aqui, sem cair no envio direto pelo provedor.
+            $this->ensureNativeEmailTemplate();
+
+            $mergeFields = [
+                'nfse_subject' => $subject,
+                'nfse_message' => $message,
+                'nfse_plain_message' => $plainTextMessage,
+                'nfse_numero' => (string) ($templateData['numero_nf'] ?? '-'),
+                'nfse_emitida_em' => (string) ($templateData['emitida_em'] ?? '-'),
+                'nfse_fatura' => $invoiceNumber,
+            ];
+
+            $logRepo->insert(
+                $notaId,
+                'EMAIL_NFSE_MAILER_DEBUG',
+                json_encode([
+                    'transport' => 'sendmessage',
+                    'stage' => 'before_send',
+                    'template' => self::EMAIL_TEMPLATE_NAME,
+                    'invoice_id' => $invoiceId,
+                    'attachments' => $this->describeAttachments($attachments),
+                ], JSON_UNESCAPED_UNICODE),
+                null
+            );
+
+            ob_start();
+            try {
+                $result = $sendMessage(self::EMAIL_TEMPLATE_NAME, $invoiceId, $mergeFields, true, $attachments);
+            } finally {
+                $sendmessageOutput = trim((string) ob_get_clean());
+            }
+
+            $logRepo->insert(
+                $notaId,
+                'EMAIL_NFSE_MAILER_DEBUG',
+                json_encode([
+                    'transport' => 'sendmessage',
+                    'stage' => 'after_send',
+                    'template' => self::EMAIL_TEMPLATE_NAME,
+                    'result_type' => gettype($result),
+                    'result' => $this->normalizeDebugValue($result),
+                    'displayresult_output' => $sendmessageOutput,
+                    'attachments' => $this->describeAttachments($attachments),
+                ], JSON_UNESCAPED_UNICODE),
+                null
+            );
+
+            if ($result !== false) {
+                return 'sendmessage';
+            }
+        }
+
+        $logRepo->insert(
+            $notaId,
+            'EMAIL_NFSE_MAILER_DEBUG',
+            json_encode([
+                'transport' => 'whmcs_provider',
+                'stage' => 'fallback',
+                'reason' => $nativeAvailable ? 'sendmessage_returned_false' : 'sendmessage_unavailable',
+            ], JSON_UNESCAPED_UNICODE),
+            null
+        );
+
+        $providerSender = $this->providerSender ?? function (...$args): bool {
+            return $this->sendViaWhmcsProvider(...$args);
+        };
+        $providerSent = (bool) $providerSender(
+            $client,
+            $subject,
+            $message,
+            $plainTextMessage,
+            $attachments,
+            $notaId,
+            $logRepo
+        );
+
+        if ($providerSent) {
+            return 'whmcs_provider';
+        }
+
+        if ($nativeAvailable) {
+            throw new NfseModuleException('sendmessage() retornou false e o envio direto pelo provedor de e-mail do WHMCS também falhou.');
+        }
+
+        throw new NfseModuleException('Função sendmessage() não está disponível no WHMCS e o envio direto pelo provedor de e-mail falhou.');
+    }
+
+    /**
+     * Anexo compatível com as variações aceitas pelo WHMCS:
+     * filename/data (anexo em memória) e filepath/displayname (arquivo em disco).
+     */
+    private function buildAttachment(string $filename, string $data, string $filepath): array
+    {
+        return [
+            'filename' => $filename,
+            'displayname' => $filename,
+            'data' => $data,
+            'filepath' => $filepath,
+        ];
+    }
+
+    /** Resumo dos anexos para log: só nome e tamanho, nunca o conteúdo. */
+    private function describeAttachments(array $attachments): array
+    {
+        return array_map(static function (array $attachment): array {
+            return [
+                'filename' => (string) ($attachment['filename'] ?? ''),
+                'size' => strlen((string) ($attachment['data'] ?? '')),
+            ];
+        }, $attachments);
+    }
+
+    private function resolveSendMessage(): ?callable
+    {
+        if ($this->sendMessage !== null) {
+            return $this->sendMessage;
+        }
+
+        return function_exists('sendmessage') ? 'sendmessage' : null;
     }
 
     /**
@@ -211,23 +296,36 @@ final class InvoiceEmailService
         }
     }
 
+    /**
+     * Cria o modelo nativo só quando ele ainda não existe. Um modelo existente nunca é
+     * alterado, para preservar o assunto, o texto e as demais opções definidos pelo admin.
+     */
     private function ensureNativeEmailTemplate(): void
     {
-        if (!class_exists(\WHMCS\Mail\Template::class)) {
+        $templateClass = $this->templateClass;
+        if (!class_exists($templateClass)) {
             throw new NfseModuleException('Classe de template de e-mail do WHMCS não está disponível.');
         }
 
-        $template = \WHMCS\Mail\Template::where('type', 'invoice')
+        $template = $templateClass::where('type', 'invoice')
             ->where('name', self::EMAIL_TEMPLATE_NAME)
             ->where(function ($query) {
                 $query->whereNull('language')->orWhere('language', '');
             })
             ->first();
 
-        if (!$template) {
-            $template = new \WHMCS\Mail\Template();
+        if ($template) {
+            if (!empty($template->disabled)) {
+                throw new NfseModuleException(
+                    'O modelo de e-mail "' . self::EMAIL_TEMPLATE_NAME . '" está desativado. '
+                    . 'Ative-o em Configurações > Modelos de e-mail para enviar a NFS-e por e-mail.'
+                );
+            }
+
+            return;
         }
 
+        $template = new $templateClass();
         $template->type = 'invoice';
         $template->name = self::EMAIL_TEMPLATE_NAME;
         $template->subject = '{$nfse_subject}';
