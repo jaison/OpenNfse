@@ -79,7 +79,7 @@ final class NfsePhpSdkAdapterConsultaDpsTest extends TestCase
         self::assertStringContainsString('E2400', (string) $resultado->rawResponse);
     }
 
-    public function testNotFoundDoesNotRetry(): void
+    public function testNotFoundRetriesOnceWithOtherForm(): void
     {
         $chamadas = 0;
         $resultado = NfsePhpSdkAdapter::consultarDpsPorFormas(static function () use (&$chamadas): object {
@@ -87,7 +87,7 @@ final class NfsePhpSdkAdapterConsultaDpsTest extends TestCase
             throw self::naoEncontrada();
         }, 'DPS' . self::NUMEROS);
 
-        self::assertSame(1, $chamadas);
+        self::assertSame(2, $chamadas);
         self::assertFalse($resultado->found);
     }
 
@@ -106,7 +106,7 @@ final class NfsePhpSdkAdapterConsultaDpsTest extends TestCase
     {
         self::assertTrue(NfsePhpSdkAdapter::isErroFormatoIdDps('E2400 Identificador mal formado', 400));
         self::assertTrue(NfsePhpSdkAdapter::isErroFormatoIdDps('O ID da DPS deve conter 42 números.', 400));
-        self::assertFalse(NfsePhpSdkAdapter::isErroFormatoIdDps('Identificador não encontrado', 404));
+        self::assertTrue(NfsePhpSdkAdapter::isErroFormatoIdDps('Identificador não encontrado', 404));
         self::assertFalse(NfsePhpSdkAdapter::isErroFormatoIdDps('Service Unavailable', 503));
     }
 }

@@ -124,8 +124,9 @@ final class NfsePhpSdkAdapter implements SdkAdapterInterface
     }
 
     /**
-     * Rejeição do formato do identificador (E2400 ou 4xx que fala do ID da
-     * DPS). DPS não encontrada (404) não entra.
+     * Resposta que justifica tentar a outra forma do ID: rejeição do formato
+     * (E2400 ou 4xx que fala do ID da DPS) ou DPS não encontrada (404), porque
+     * um ambiente que ainda espera a outra forma pode responder 404.
      */
     public static function isErroFormatoIdDps(string $mensagem, int $httpStatus = 0): bool
     {
@@ -133,7 +134,7 @@ final class NfsePhpSdkAdapter implements SdkAdapterInterface
             return true;
         }
         if ($httpStatus === 404) {
-            return false;
+            return true;
         }
         $is4xx = $httpStatus >= 400 && $httpStatus < 500;
 
