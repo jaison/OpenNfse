@@ -44,7 +44,7 @@ class FornecedorData extends Dto
     /**
      * Endereço do fornecedor.
      */
-    #[MapFrom('endFornec')]
+    #[MapFrom('end')]
     public ?\Nfse\Dto\Nfse\EnderecoData $endereco = null;
     /**
      * Telefone do fornecedor.

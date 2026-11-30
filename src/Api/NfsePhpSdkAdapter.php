@@ -8,22 +8,23 @@ use OpenNfse\Dto\CancelarResult;
 use OpenNfse\Dto\ConsultarDpsResult;
 use OpenNfse\Dto\ConsultarNfseResult;
 use OpenNfse\Dto\EmitirResult;
+use OpenNfse\Helpers\NfseXmlExtractor;
+use OpenNfse\Services\DpsLayoutService;
 
 final class NfsePhpSdkAdapter implements SdkAdapterInterface
 {
-    public function emitir(array $sdkConfig, object $dpsData): EmitirResult
+    public function emitir(array $sdkConfig, object $dpsData, ?string $schemaDps = null): EmitirResult
     {
         $this->assertSdkAvailable();
 
         try {
             $nfse = $this->makeSdk($sdkConfig);
             $service = $nfse->contribuinte();
-            $nfseData = $service->emitir($dpsData);
+            // Pacote sempre explícito: a virada do leiaute segue o DpsLayoutService.
+            $schemaDps = $schemaDps ?? DpsLayoutService::schemaForDps($dpsData);
+            $nfseData = $service->emitir($dpsData, $schemaDps);
 
-            $chave = null;
-            if (property_exists($nfseData, 'infNfse') && $nfseData->infNfse && property_exists($nfseData->infNfse, 'chaveAcesso')) {
-                $chave = (string) $nfseData->infNfse->chaveAcesso;
-            }
+            $chave = self::chaveAcessoDaEmissao($nfseData);
 
             $xml = null;
             if (property_exists($nfseData, 'nfseXml')) {
@@ -93,18 +94,92 @@ final class NfsePhpSdkAdapter implements SdkAdapterInterface
         try {
             $nfse = $this->makeSdk($sdkConfig);
             $service = $nfse->contribuinte();
-            $resp = $service->consultarDps($idDps);
-            $chave = null;
-            if (property_exists($resp, 'chaveAcesso')) {
-                $chave = $resp->chaveAcesso !== null ? (string) $resp->chaveAcesso : null;
-            }
-
-            return new ConsultarDpsResult(found: true, idDps: $idDps, chaveAcesso: $chave);
-        } catch (\Nfse\Http\Exceptions\NfseApiException $e) {
-            return new ConsultarDpsResult(found: false, idDps: $idDps, errorMessage: $e->getMessage(), rawResponse: $e->getRawResponse());
         } catch (\Throwable $e) {
             return new ConsultarDpsResult(found: false, idDps: $idDps, errorMessage: $e->getMessage());
         }
+
+        return self::consultarDpsPorFormas(
+            static fn (string $id): object => $service->consultarDps($id),
+            $idDps
+        );
+    }
+
+    /**
+     * Formas do ID da DPS para a consulta na SEFIN, na ordem de tentativa. A
+     * produção restrita passou a exigir só os 42 números (E2400 "O ID da DPS
+     * deve conter 42 números"); a forma com o prefixo "DPS" fica como segunda
+     * tentativa, para o ambiente que ainda a exigir. Um ID fora desse formato
+     * vai como veio.
+     *
+     * @return string[]
+     */
+    public static function formasIdDps(string $idDps): array
+    {
+        $id = trim($idDps);
+        if (preg_match('/^(?:DPS)?(\d{42})$/i', $id, $m) !== 1) {
+            return [$idDps];
+        }
+
+        return [$m[1], 'DPS' . $m[1]];
+    }
+
+    /**
+     * Resposta que justifica tentar a outra forma do ID: rejeição do formato
+     * (E2400 ou 4xx que fala do ID da DPS) ou DPS não encontrada (404), porque
+     * um ambiente que ainda espera a outra forma pode responder 404.
+     */
+    public static function isErroFormatoIdDps(string $mensagem, int $httpStatus = 0): bool
+    {
+        if (stripos($mensagem, 'E2400') !== false) {
+            return true;
+        }
+        if ($httpStatus === 404) {
+            return true;
+        }
+        $is4xx = $httpStatus >= 400 && $httpStatus < 500;
+
+        return $is4xx && preg_match('/identificador|ID da DPS/iu', $mensagem) === 1;
+    }
+
+    /**
+     * Consulta a DPS com a primeira forma do ID e, se a SEFIN recusar o
+     * formato, uma única vez com a outra. O resultado mantém o ID recebido em
+     * idDps e diz em idDpsConsultado qual forma foi aceita.
+     *
+     * @param callable(string): object $consulta
+     */
+    public static function consultarDpsPorFormas(callable $consulta, string $idDps): ConsultarDpsResult
+    {
+        $formas = self::formasIdDps($idDps);
+        $resultado = null;
+        foreach ($formas as $i => $forma) {
+            try {
+                $resp = $consulta($forma);
+                $chave = null;
+                if (property_exists($resp, 'chaveAcesso')) {
+                    $chave = $resp->chaveAcesso !== null ? (string) $resp->chaveAcesso : null;
+                }
+
+                return new ConsultarDpsResult(found: true, idDps: $idDps, chaveAcesso: $chave, idDpsConsultado: $forma);
+            } catch (\Nfse\Http\Exceptions\NfseApiException $e) {
+                $resultado = new ConsultarDpsResult(
+                    found: false,
+                    idDps: $idDps,
+                    errorMessage: $e->getMessage(),
+                    rawResponse: $e->getRawResponse(),
+                    idDpsConsultado: $forma
+                );
+                $texto = $e->getMessage() . ' ' . (string) $e->getRawResponse();
+                $temOutraForma = $i + 1 < count($formas);
+                if (!$temOutraForma || !self::isErroFormatoIdDps($texto, (int) $e->getCode())) {
+                    return $resultado;
+                }
+            } catch (\Throwable $e) {
+                return new ConsultarDpsResult(found: false, idDps: $idDps, errorMessage: $e->getMessage(), idDpsConsultado: $forma);
+            }
+        }
+
+        return $resultado ?? new ConsultarDpsResult(found: false, idDps: $idDps);
     }
 
     public function cancelarNfse(array $sdkConfig, object $eventoData): CancelarResult
@@ -184,6 +259,29 @@ final class NfsePhpSdkAdapter implements SdkAdapterInterface
                 'raw_response' => null,
             ];
         }
+    }
+
+    /**
+     * A chave não existe como campo do DTO: está em infNfse->id ("NFS" + 50 dígitos)
+     * e, no XML, só no atributo Id de infNFSe.
+     */
+    public static function chaveAcessoDaEmissao(object $nfseData): ?string
+    {
+        $infNfse = $nfseData->infNfse ?? null;
+        if (is_object($infNfse)) {
+            $id = $infNfse->id ?? null;
+            $chave = NfseXmlExtractor::chaveDeInfNfseId(is_scalar($id) ? (string) $id : null);
+            if ($chave !== null) {
+                return $chave;
+            }
+        }
+
+        $xml = $nfseData->nfseXml ?? null;
+        if (!is_string($xml) || $xml === '') {
+            return null;
+        }
+
+        return NfseXmlExtractor::chaveDeInfNfseId(NfseXmlExtractor::extractChaveAcessoFromInfNfseId($xml));
     }
 
     private function makeSdk(array $sdkConfig): \Nfse\Nfse

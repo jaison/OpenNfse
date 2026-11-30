@@ -58,7 +58,13 @@ final class DpsBuilderServiceTest extends TestCase
             7
         );
 
-        return (new \Nfse\Xml\DpsXmlBuilder())->build($dps);
+        return self::xmlFor($dps);
+    }
+
+    /** XML com o pacote que o módulo escolheu para a DPS (o mesmo do envio). */
+    private static function xmlFor(object $dps): string
+    {
+        return (new \Nfse\Xml\DpsXmlBuilder(DpsLayoutService::schemaForDps($dps)))->build($dps);
     }
 
     private function clientePfSemEndereco(): array

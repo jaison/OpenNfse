@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace OpenNfse\Services;
 
+use OpenNfse\Api\SdkAdapterInterface;
+use OpenNfse\Dto\ConsultarDpsResult;
 use OpenNfse\Helpers\NfseXmlExtractor;
 
 /**
@@ -19,6 +21,44 @@ final class DuplicateDpsRecovery
     public static function isDuplicateDpsError(?string $message): bool
     {
         return $message !== null && preg_match('/\bE0014\b/', $message) === 1;
+    }
+
+    /**
+     * Procura na SEFIN a NFS-e da DPS (consulta da DPS e, com a chave, da NFS-e) e confere
+     * com a DPS informada. Sem a chave e o XML, devolve o motivo e, quando a consulta da DPS
+     * não trouxe a chave, o resultado dela em 'dps'.
+     *
+     * @return array{chave: string, nfseXml: string}|array{reason: string, dps?: ConsultarDpsResult}
+     */
+    public static function lookup(SdkAdapterInterface $adapter, array $sdkConfig, string $idDps, ?string $dpsXml): array
+    {
+        if ($dpsXml === null || trim($dpsXml) === '') {
+            return ['reason' => 'não foi possível montar o XML da DPS para comparar'];
+        }
+
+        $dpsResp = $adapter->consultarDps($sdkConfig, $idDps);
+        $chave = trim((string) ($dpsResp->chaveAcesso ?? ''));
+        if (!$dpsResp->found || $chave === '') {
+            return [
+                'reason' => 'a consulta da DPS na SEFIN não retornou a chave de acesso'
+                    . ($dpsResp->errorMessage ? ' (' . $dpsResp->errorMessage . ')' : ''),
+                'dps' => $dpsResp,
+            ];
+        }
+
+        $nfseResp = $adapter->consultarNfse($sdkConfig, $chave);
+        $nfseXml = (string) ($nfseResp->nfseXml ?? '');
+        if (!$nfseResp->found || trim($nfseXml) === '') {
+            return ['reason' => 'a consulta da NFS-e na SEFIN não retornou o XML'
+                . ($nfseResp->errorMessage ? ' (' . $nfseResp->errorMessage . ')' : '')];
+        }
+
+        $mismatch = self::mismatchReason($nfseXml, $idDps, $dpsXml);
+        if ($mismatch !== null) {
+            return ['reason' => $mismatch];
+        }
+
+        return ['chave' => $chave, 'nfseXml' => $nfseXml];
     }
 
     /**

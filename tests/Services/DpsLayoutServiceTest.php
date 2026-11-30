@@ -170,4 +170,61 @@ final class DpsLayoutServiceTest extends TestCase
             . 'The Enumeration constraint failed.';
         $this->assertNull(DpsLayoutService::layoutRejectionHint($finNfseValor, DpsLayoutService::LAYOUT_NT009));
     }
+
+    public function testSchemaPackagePerLayout(): void
+    {
+        $this->assertSame('20260209', DpsLayoutService::schemaPackage(DpsLayoutService::LAYOUT_PRE_NT009));
+        $this->assertSame('20261124', DpsLayoutService::schemaPackage(DpsLayoutService::LAYOUT_NT009));
+        $this->assertSame('20260209', DpsLayoutService::schemaPackage('desconhecido'));
+    }
+
+    public function testSchemaPackagesExistInTheSdk(): void
+    {
+        foreach ([DpsLayoutService::SCHEMA_PRE_NT009, DpsLayoutService::SCHEMA_NT009] as $pacote) {
+            $this->assertSame($pacote, \Nfse\Xml\SchemaDps::resolver($pacote));
+            $this->assertDirectoryExists(\Nfse\Xml\SchemaDps::pasta($pacote));
+        }
+    }
+
+    public function testLayoutFromDpsReadsTheBuiltDps(): void
+    {
+        $base = ['@attributes' => ['Id' => 'DPS1'], 'tpAmb' => 2];
+        $pre = new \Nfse\Dto\Nfse\DpsData(['infDPS' => $base]);
+        $nt009 = new \Nfse\Dto\Nfse\DpsData(['infDPS' => $base + ['finNFSe' => '0', 'indDest' => 0]]);
+        $soIndDest = new \Nfse\Dto\Nfse\DpsData(['infDPS' => $base + ['indDest' => 0]]);
+
+        $this->assertSame(DpsLayoutService::LAYOUT_PRE_NT009, DpsLayoutService::layoutFromDps($pre));
+        $this->assertSame(DpsLayoutService::LAYOUT_NT009, DpsLayoutService::layoutFromDps($nt009));
+        $this->assertSame(DpsLayoutService::LAYOUT_NT009, DpsLayoutService::layoutFromDps($soIndDest));
+        $this->assertSame('20261124', DpsLayoutService::schemaForDps($nt009));
+        $this->assertSame('20260209', DpsLayoutService::schemaForDps(new \stdClass()));
+    }
+
+    public function testScreenTextShowsSchemaPackage(): void
+    {
+        $antes = $this->service->describe(['environment' => 'producao'], self::at('2026-12-06 23:59:59'));
+        $depois = $this->service->describe(['environment' => 'producao'], self::at('2026-12-07 00:00:00'));
+        $homologacao = $this->service->describe(['environment' => 'homologacao'], self::at('2026-11-30 12:00:00'));
+
+        $this->assertStringContainsString('pacote 20260209', $antes);
+        $this->assertStringContainsString('pacote 20261124', $depois);
+        $this->assertStringContainsString('pacote 20261124', $homologacao);
+    }
+
+    public function testLayoutRejectionHintRecognizesMissingIndDest(): void
+    {
+        // Produção restrita com o pacote 20261124 recebendo a DPS sem indDest.
+        $msg = 'Erro na emissão: [{"Codigo":"E1235","Descricao":"Falha Schema Xml",'
+            . '"Complemento":"The element \'infDPS\' in namespace \'http://www.sped.fazenda.gov.br/nfse\' has invalid '
+            . 'child element \'serv\' in namespace \'http://www.sped.fazenda.gov.br/nfse\'. List of possible elements '
+            . 'expected: \'indDest\' in namespace \'http://www.sped.fazenda.gov.br/nfse\'."}]';
+        $hint = DpsLayoutService::layoutRejectionHint($msg, DpsLayoutService::LAYOUT_PRE_NT009);
+        $this->assertNotNull($hint);
+        $this->assertStringContainsString('espera o leiaute NT 009', $hint);
+
+        $inesperado = 'E1235: The element \'infDPS\' has invalid child element \'indDest\'.';
+        $hint = DpsLayoutService::layoutRejectionHint($inesperado, DpsLayoutService::LAYOUT_NT009);
+        $this->assertNotNull($hint);
+        $this->assertStringContainsString('espera o leiaute Pré-NT 009', $hint);
+    }
 }

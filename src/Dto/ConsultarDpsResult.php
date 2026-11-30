@@ -12,6 +12,8 @@ final class ConsultarDpsResult
         public ?string $chaveAcesso = null,
         public ?string $errorMessage = null,
         public ?string $rawResponse = null,
+        /** Forma do ID enviada à SEFIN na última tentativa (com ou sem "DPS"). */
+        public ?string $idDpsConsultado = null,
     ) {
     }
 }

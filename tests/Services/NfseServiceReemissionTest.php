@@ -162,4 +162,35 @@ final class NfseServiceReemissionTest extends TestCase
             ]],
         ];
     }
+
+    public function testPreviousDpsIsNotConsultedForEmitidaCanceladaOrSameDpsResend(): void
+    {
+        $id = 'DPS355030821234567800019500001000000000000134';
+        $casos = [
+            [['id' => 7, 'status' => 'CANCELADA', 'id_dps' => $id], ''],
+            [['id' => 7, 'status' => 'EMITIDA', 'id_dps' => $id], ''],
+            [['id' => 7, 'status' => 'PROCESSANDO', 'id_dps' => $id], $id],
+            [['id' => 7, 'status' => 'ERRO', 'id_dps' => 'DPS_FORA_DO_PADRAO'], ''],
+            [null, ''],
+        ];
+        foreach ($casos as [$nota, $reuse]) {
+            // Sem consulta: config vazia faria buildSdkConfig/DpsBuilder falharem se fossem chamados.
+            $this->assertTrue($this->invoke(
+                'previousDpsAllowsNewEmission',
+                151900,
+                3,
+                [],
+                [],
+                [],
+                [],
+                '',
+                $nota,
+                $reuse,
+                new \OpenNfse\Repositories\LogRepository(),
+                'corr'
+            ));
+        }
+        $this->assertSame([], Capsule::$inserts['mod_opennfse_logs'] ?? []);
+    }
 }
+
