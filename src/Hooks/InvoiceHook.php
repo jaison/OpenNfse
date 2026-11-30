@@ -11,6 +11,7 @@ use OpenNfse\Repositories\PaymentGatewaySettingsRepository;
 use OpenNfse\Repositories\QueueRepository;
 use OpenNfse\Repositories\WhmcsInvoiceRepository;
 use OpenNfse\Services\ClosedInvoiceQueuePolicy;
+use OpenNfse\Services\InvoiceQueueStatusView;
 use OpenNfse\Services\ManualQueueResolveService;
 use OpenNfse\Services\NfseService;
 use OpenNfse\Services\TokenService;
@@ -73,12 +74,13 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
             $gatewayEnabled = true;
         }
 
-        $queueActive = false;
+        $queueStatus = null;
         try {
-            $queueActive = (new QueueRepository())->hasActive($invoiceId);
+            $queueStatus = (new QueueRepository())->activeStatus($invoiceId);
         } catch (\Throwable $e) {
-            $queueActive = false;
+            $queueStatus = null;
         }
+        $queueActive = $queueStatus !== null;
 
         $errorItems = [];
         try {
@@ -125,7 +127,7 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
         $html .= '<div class="nfse-mt-10">';
         $emitMsg = (string) ($_REQUEST['nfse_emit'] ?? '');
         if ($emitMsg === 'enqueued') {
-            $html .= '<div class="successbox">Emissão enfileirada. O cron processará em breve.</div>';
+            $html .= '<div class="successbox">Emissão enfileirada. O status abaixo muda quando a fila processar.</div>';
         } elseif ($emitMsg === 'already_queued') {
             $html .= '<div class="successbox">Emissão já está enfileirada. Aguarde o cron.</div>';
         } elseif ($emitMsg === 'requested') {
@@ -181,7 +183,7 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
         }
         $reemitMsg = (string) ($_REQUEST['nfse_reemit'] ?? '');
         if ($reemitMsg === 'enqueued') {
-            $html .= '<div class="successbox">Reemissão manual enfileirada. O cron processará em breve e a ação foi registrada no histórico da invoice.</div>';
+            $html .= '<div class="successbox">Reemissão manual enfileirada e registrada no histórico da invoice. O status abaixo muda quando a fila processar.</div>';
         } elseif ($reemitMsg === 'requested') {
             $html .= '<div class="successbox">Reemissão manual solicitada. A ação foi registrada no histórico da invoice.</div>';
         } elseif ($reemitMsg === 'gateway_disabled') {
@@ -236,8 +238,19 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
         }
         $html .= '</div>';
 
+        $queuedView = InvoiceQueueStatusView::forQueue($queueStatus, $statusAtual);
+        if ($queuedView !== null) {
+            $html .= '<div class="nfse-mt-10"><div><strong>NFS-e:</strong> <strong class="nfse-status-queued">'
+                . htmlspecialchars($queuedView['label'], ENT_QUOTES, 'UTF-8') . '</strong> <span>('
+                . htmlspecialchars($queuedView['hint'], ENT_QUOTES, 'UTF-8') . ')</span></div></div>';
+        }
+
         if ($nota) {
             $html .= '<div class="nfse-mt-10">';
+            // Com nova tentativa na fila, o resultado anterior fica recolhido para não parecer o atual.
+            if ($queuedView !== null && $statusAtual !== '') {
+                $html .= '<details><summary>Ver tentativa anterior (' . htmlspecialchars($statusAtual, ENT_QUOTES, 'UTF-8') . ')</summary>';
+            }
             $emitidaEmRaw = trim((string) ($nota['emitida_em'] ?? ''));
             $emitidaEmFmt = '-';
             if ($emitidaEmRaw !== '') {
@@ -294,7 +307,7 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
 
             if (in_array($statusAtual, ['ERRO', 'REJEITADA'], true) && !empty($nota['erro_api'])) {
                 $err = htmlspecialchars((string) $nota['erro_api'], ENT_QUOTES, 'UTF-8');
-                if ($failureResolved) {
+                if ($failureResolved && $queuedView === null) {
                     $html .= '<details class="nfse-mt-6"><summary>Ver erro original</summary>';
                     $html .= '<div class="nfse-mt-6"><textarea readonly class="nfse-error-textarea">' . $err . '</textarea></div>';
                     $html .= '</details>';
@@ -303,6 +316,9 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
                     $html .= '<textarea readonly class="nfse-error-textarea">' . $err . '</textarea>';
                     $html .= '</div>';
                 }
+            }
+            if ($queuedView !== null && $statusAtual !== '') {
+                $html .= '</details>';
             }
             $hasXml = !empty($nota['xml_path']);
             $canUsePdf = $statusAtual === 'EMITIDA' && !empty($nota['xml_path']);

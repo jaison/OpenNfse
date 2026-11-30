@@ -64,6 +64,11 @@
   font-weight: 700;
 }
 
+.nfse-status-queued {
+  color: #31708f;
+  font-weight: 700;
+}
+
 .nfse-chave {
   word-break: break-all;
   overflow-wrap: anywhere;
