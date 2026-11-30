@@ -54,15 +54,15 @@ final class IbscbsConfig
         }
 
         $codigos = self::codigos($config);
+        // nfse-php 1.27: CST e cClassTrib em valores.trib (a SDK os põe em gIBSCBS no
+        // pacote 20260209). O indDest não vai aqui: no leiaute da NT 009 (pacote 20261124)
+        // ele fica em infDPS e é preenchido pelo DpsBuilderService.
         $grupo = [
             'cIndOp' => $codigos['cIndOp'],
-            'indDest' => (int) $codigos['indDest'],
             'valores' => [
                 'trib' => [
-                    'gIBSCBS' => [
-                        'CST' => $codigos['cst'],
-                        'cClassTrib' => $codigos['cClassTrib'],
-                    ],
+                    'CST' => $codigos['cst'],
+                    'cClassTrib' => $codigos['cClassTrib'],
                 ],
             ],
         ];

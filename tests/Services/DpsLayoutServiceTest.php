@@ -227,4 +227,19 @@ final class DpsLayoutServiceTest extends TestCase
         $this->assertNotNull($hint);
         $this->assertStringContainsString('espera o leiaute Pré-NT 009', $hint);
     }
+
+    public function testPreviousLayoutWithIbscbsIsNotMistakenForNt009(): void
+    {
+        // finNFSe e indDest dentro do IBSCBS (como o pacote 20260209 exige) não contam:
+        // só os de infDPS indicam o leiaute da NT 009.
+        $dps = new \Nfse\Dto\Nfse\DpsData(['infDPS' => [
+            '@attributes' => ['Id' => 'DPS1'],
+            'tpAmb' => 1,
+            'IBSCBS' => ['finNFSe' => '0', 'indDest' => 0, 'cIndOp' => '100301'],
+        ]]);
+
+        $this->assertSame(DpsLayoutService::LAYOUT_PRE_NT009, DpsLayoutService::layoutFromDps($dps));
+        $this->assertSame('20260209', DpsLayoutService::schemaForDps($dps));
+    }
 }
+

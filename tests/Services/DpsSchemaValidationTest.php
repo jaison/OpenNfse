@@ -348,4 +348,102 @@ final class DpsSchemaValidationTest extends TestCase
         self::assertMatchesRegularExpression('#<xDescServ>[^<]*</xDescServ><cNBS>115031000</cNBS>#', $xml);
         self::assertValidAgainst($xml, DpsLayoutService::SCHEMA_PRE_NT009);
     }
+
+    private function configIbscbs(string $modo, array $extra = []): array
+    {
+        return $this->config($modo, $extra + [
+            'ibscbs_enabled' => '1',
+            'ibscbs_cindop' => '100301',
+            'ibscbs_cst' => '000',
+            'ibscbs_cclasstrib' => '000001',
+        ]);
+    }
+
+    /**
+     * Grupos do IBS/CBS montados pelo módulo, gerados nos dois pacotes da SDK.
+     *
+     * @return array<string, array{0: ?string, 1: string}> ente público e tpOper
+     */
+    public static function gruposIbscbs(): array
+    {
+        return [
+            'IBSCBS mínimo' => [null, '5'],
+            'compra gov ente 3 tpOper 5' => ['3', '5'],
+            'compra gov ente 4 tpOper 5' => ['4', '5'],
+            'compra gov ente 4 tpOper 1' => ['4', '1'],
+        ];
+    }
+
+    /**
+     * @return iterable<string, array{0: ?string, 1: string, 2: string}>
+     */
+    public static function gruposIbscbsPorPacote(): iterable
+    {
+        foreach (self::gruposIbscbs() as $nome => [$ente, $tpOper]) {
+            foreach ([DpsLayoutService::SCHEMA_PRE_NT009, DpsLayoutService::SCHEMA_NT009] as $pacote) {
+                yield "$nome, $pacote" => [$ente, $tpOper, $pacote];
+            }
+        }
+    }
+
+    private function buildIbscbs(?string $ente, string $tpOper): object
+    {
+        [$cliente] = self::tomadores()['PJ com endereço'];
+        if ($ente !== null) {
+            $cliente[\OpenNfse\Services\CompraGovernamental::CLIENT_KEY] = $ente;
+        }
+
+        return $this->build(
+            $this->configIbscbs(DpsLayoutService::MODE_NT009, ['compra_gov_tpoper' => $tpOper]),
+            $cliente,
+            '11222333000181'
+        );
+    }
+
+    /**
+     * @dataProvider gruposIbscbsPorPacote
+     */
+    public function testIbscbsGroupIsValidInBothPackages(?string $ente, string $tpOper, string $pacote): void
+    {
+        $dps = $this->buildIbscbs($ente, $tpOper);
+        self::assertSame(DpsLayoutService::SCHEMA_NT009, DpsLayoutService::schemaForDps($dps));
+
+        $xml = (new \Nfse\Xml\DpsXmlBuilder($pacote))->build($dps);
+        self::assertValidAgainst($xml, $pacote);
+
+        self::assertMatchesRegularExpression('#<IBSCBS>.*<cIndOp>100301</cIndOp>#', $xml);
+        if ($ente !== null) {
+            self::assertStringContainsString('<tpOper>' . $tpOper . '</tpOper><tpEnteGov>' . $ente . '</tpEnteGov>', $xml);
+        } else {
+            self::assertStringNotContainsString('tpEnteGov', $xml);
+        }
+
+        if ($pacote === DpsLayoutService::SCHEMA_PRE_NT009) {
+            // 20260209: finNFSe e indDest só dentro do IBSCBS; CST e cClassTrib em gIBSCBS.
+            self::assertMatchesRegularExpression('#<tpEmit>1</tpEmit><cLocEmi>#', $xml);
+            self::assertMatchesRegularExpression('#</toma><serv>#', $xml);
+            self::assertStringContainsString('<IBSCBS><finNFSe>0</finNFSe>', $xml);
+            self::assertMatchesRegularExpression('#<IBSCBS>.*<indDest>0</indDest>.*</IBSCBS>#', $xml);
+            self::assertStringContainsString('<gIBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib>', $xml);
+        } else {
+            // 20261124: finNFSe e indDest em infDPS; CST e cClassTrib direto em trib.
+            self::assertMatchesRegularExpression('#<tpEmit>1</tpEmit><finNFSe>0</finNFSe><cLocEmi>#', $xml);
+            self::assertMatchesRegularExpression('#</toma><indDest>0</indDest><serv>#', $xml);
+            self::assertMatchesRegularExpression('#<IBSCBS>((?!indDest|finNFSe).)*</IBSCBS>#', $xml);
+            self::assertStringContainsString('<trib><CST>000</CST><cClassTrib>000001</cClassTrib></trib>', $xml);
+            self::assertStringNotContainsString('gIBSCBS', $xml);
+        }
+    }
+
+    public function testIbscbsIsOnlySentInTheNt009Layout(): void
+    {
+        [$cliente, $doc] = self::tomadores()['PJ com endereço'];
+        $dps = $this->build($this->configIbscbs(DpsLayoutService::MODE_PRE_NT009), $cliente, $doc);
+
+        self::assertSame(DpsLayoutService::SCHEMA_PRE_NT009, DpsLayoutService::schemaForDps($dps));
+        $xml = self::xmlFor($dps);
+        self::assertStringNotContainsString('IBSCBS', $xml);
+        self::assertValidAgainst($xml, DpsLayoutService::SCHEMA_PRE_NT009);
+    }
 }
+

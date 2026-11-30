@@ -324,8 +324,10 @@ final class DpsBuilderServiceTest extends TestCase
         ];
         $xml = $this->buildXml($config, $this->clientePfSemEndereco(), '100.00');
 
+        // Pacote 20261124: indDest em infDPS, logo depois do tomador; CST e cClassTrib em IBSCBS/valores/trib.
+        $this->assertMatchesRegularExpression('#</toma><indDest>0</indDest><serv>#', $xml);
         $this->assertStringContainsString(
-            '<IBSCBS><cIndOp>100301</cIndOp><indDest>0</indDest><valores><trib><CST>000</CST><cClassTrib>000001</cClassTrib></trib></valores></IBSCBS>',
+            '<IBSCBS><cIndOp>100301</cIndOp><valores><trib><CST>000</CST><cClassTrib>000001</cClassTrib></trib></valores></IBSCBS>',
             $xml
         );
         $this->assertStringNotContainsString('<tpOper>', $xml);
@@ -343,9 +345,10 @@ final class DpsBuilderServiceTest extends TestCase
         $xml = $this->buildXml($config, $client, '100.00', '12345678000195');
 
         $this->assertStringContainsString(
-            '<cIndOp>100301</cIndOp><tpOper>' . $tpOper . '</tpOper><tpEnteGov>' . $ente . '</tpEnteGov><indDest>0</indDest>',
+            '<cIndOp>100301</cIndOp><tpOper>' . $tpOper . '</tpOper><tpEnteGov>' . $ente . '</tpEnteGov><valores>',
             $xml
         );
+        $this->assertMatchesRegularExpression('#</toma><indDest>0</indDest><serv>#', $xml);
         $this->assertStringContainsString('<CST>000</CST><cClassTrib>000001</cClassTrib>', $xml);
     }
 

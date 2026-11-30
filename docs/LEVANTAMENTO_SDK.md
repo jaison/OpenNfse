@@ -8,7 +8,7 @@ Como o OpenNfse usa a SDK oficial da NFS-e Nacional, no papel de **contribuinte 
 - Em relação à `v1.24.0-beta`, essa release inclui:
   - os pacotes de esquemas da DPS lado a lado (`Nfse\Xml\SchemaDps`: `20260209`, `20261020` e `20261124`), com o pacote informado em `ContribuinteService::emitir($dps, $pacote)` e no `DpsXmlBuilder`. O módulo sempre informa o pacote (ver [LEVANTAMENTO_API_NACIONAL.md](LEVANTAMENTO_API_NACIONAL.md#leiaute-da-dps-nt-009)); sem ele, a SDK escolheria pela própria tabela de datas;
   - o leiaute da NT 009 Release 2 (pacote `20261124`): `indDest` e `dest` em `infDPS`, `comExt` com `nFatura`/`vFatura`/`nDUIMP`/`nDUE`/`nContCambio`, `condominios` e `vAjusteBCIBSCBSComExt`;
-  - `CST` e `cClassTrib` do IBS/CBS lidos de `valores.trib.CST`/`valores.trib.cClassTrib` (não usados pelo módulo, que não envia o grupo `IBSCBS`);
+  - `CST` e `cClassTrib` do IBS/CBS lidos de `valores.trib.CST`/`valores.trib.cClassTrib` (o módulo monta o grupo `IBSCBS` nesse caminho quando o IBS/CBS está ligado; no pacote `20260209` a SDK os grava em `gIBSCBS`);
   - o `SefinEndpointResolver` sem endpoints municipais próprios (o de Catanduva saiu): todos os municípios usam a SEFIN Nacional.
 - As correções que o módulo aplicava por patch até a v0.1.26 (PRs #68 a #71) seguem na SDK: `vServMoeda`/`vFatura` com duas casas decimais, como exige o tipo `TSDec15V2` do XSD; verificação TLS de cadeia e nome nos clients SEFIN, ADN e CNC; connect timeout de 10s.
 - Para trocar de versão, altere o `composer.json`, rode `composer update nfse-nacional/nfse-php`, `composer test` e `composer run scope`.
