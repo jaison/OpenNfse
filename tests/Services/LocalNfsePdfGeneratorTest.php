@@ -223,4 +223,39 @@ final class LocalNfsePdfGeneratorTest extends TestCase
 
         self::assertSame(1, $pdf->getNumPages());
     }
+
+    private const TOMADOR = 'O DESTINATÁRIO É O PRÓPRIO TOMADOR/ADQUIRENTE DA OPERAÇÃO';
+    private const NAO_IDENTIFICADO = 'DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e';
+
+    public function testNt009IndDestZeroInInfDpsWithoutIbscbsMeansTomador(): void
+    {
+        $g = $this->generator()->parseXml($this->xml('', '', '<finNFSe>0</finNFSe>', '<indDest>0</indDest>'));
+
+        self::assertFalse($g->getData()['ibscbsPresent']);
+        self::assertSame(self::TOMADOR, $this->call($g, 'destinatarioMensagem'));
+    }
+
+    public function testIndDestZeroInIbscbsMeansTomador(): void
+    {
+        $ibscbs = '<IBSCBS><finNFSe>0</finNFSe><indFinal>0</indFinal><cIndOp>100301</cIndOp><indDest>0</indDest></IBSCBS>';
+        $g = $this->generator()->parseXml($this->xml($ibscbs));
+
+        self::assertSame(self::TOMADOR, $this->call($g, 'destinatarioMensagem'));
+    }
+
+    public function testWithoutIndDestAnywhereDestinatarioIsNotIdentified(): void
+    {
+        $g = $this->generator()->parseXml($this->xml());
+
+        self::assertSame(self::NAO_IDENTIFICADO, $this->call($g, 'destinatarioMensagem'));
+    }
+
+    public function testDifferentDestinatarioShowsItsData(): void
+    {
+        $dest = '<indDest>1</indDest><dest><CPF>11144477735</CPF><xNome>Outra Pessoa</xNome></dest>';
+        $g = $this->generator()->parseXml($this->xml('', '', '<finNFSe>0</finNFSe>', $dest));
+
+        self::assertNull($this->call($g, 'destinatarioMensagem'));
+    }
 }
+

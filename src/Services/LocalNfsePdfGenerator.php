@@ -17,6 +17,9 @@ use TCPDF;
  */
 final class LocalNfsePdfGenerator
 {
+    private const MSG_DESTINATARIO_TOMADOR = 'O DESTINATÁRIO É O PRÓPRIO TOMADOR/ADQUIRENTE DA OPERAÇÃO';
+    private const MSG_DESTINATARIO_NAO_IDENTIFICADO = 'DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e';
+
     private $pdf;
     private $data = [];
     /** @var float margin in mm — NT 2.4.5: 0,30 cm */
@@ -804,22 +807,35 @@ final class LocalNfsePdfGenerator
 
     private function addDestinatario()
     {
-        // NT 008 itens 2.3.1/2.3.2, como no gerador oficial da Receita.
+        $mensagem = $this->destinatarioMensagem();
+        if ($mensagem === null) {
+            $this->addPersonBlock('DESTINATÁRIO DA OPERAÇÃO', $this->data['destinatario'], false);
+            return;
+        }
+        $this->drawMessageBlock($mensagem);
+    }
+
+    /**
+     * Mensagem do quadro do destinatário, ou null quando o quadro mostra os
+     * dados do destinatário. NT 008 itens 2.3.1/2.3.2, como no gerador oficial.
+     */
+    private function destinatarioMensagem(): ?string
+    {
         $ind = $this->data['indDest'] ?? '';
         $temTomador = !empty($this->data['tomadorPresent']);
         if (!empty($this->data['destinatarioPresent'])) {
             if ($temTomador && !empty($this->data['destinatarioEhTomador'])) {
-                $this->drawMessageBlock('O DESTINATÁRIO É O PRÓPRIO TOMADOR/ADQUIRENTE DA OPERAÇÃO');
-                return;
+                return self::MSG_DESTINATARIO_TOMADOR;
             }
-            $this->addPersonBlock('DESTINATÁRIO DA OPERAÇÃO', $this->data['destinatario'], false);
-            return;
+            return null;
         }
-        if ($temTomador && !empty($this->data['ibscbsPresent']) && $ind === '0') {
-            $this->drawMessageBlock('O DESTINATÁRIO É O PRÓPRIO TOMADOR/ADQUIRENTE DA OPERAÇÃO');
-            return;
+        // indDest = 0 vale no IBSCBS e em infDPS (NT 009), mesmo sem o grupo
+        // IBSCBS. Sem indDest em nenhum dos dois, o destinatário não é identificado.
+        if ($temTomador && $ind === '0') {
+            return self::MSG_DESTINATARIO_TOMADOR;
         }
-        $this->drawMessageBlock('DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e');
+
+        return self::MSG_DESTINATARIO_NAO_IDENTIFICADO;
     }
 
     private function addIntermediario()
