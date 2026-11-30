@@ -22,11 +22,19 @@ final class InvoiceEmailService
 
     private string $templateClass;
 
-    public function __construct(?callable $sendMessage = null, ?callable $providerSender = null, ?string $templateClass = null)
-    {
+    /** Pasta de anexos do WHMCS; null usa o global $attachments_dir. */
+    private ?string $attachmentsDir;
+
+    public function __construct(
+        ?callable $sendMessage = null,
+        ?callable $providerSender = null,
+        ?string $templateClass = null,
+        ?string $attachmentsDir = null
+    ) {
         $this->sendMessage = $sendMessage;
         $this->providerSender = $providerSender;
         $this->templateClass = $templateClass ?? \WHMCS\Mail\Template::class;
+        $this->attachmentsDir = $attachmentsDir;
     }
 
     public function sendToClient(int $invoiceId): void
@@ -62,12 +70,7 @@ final class InvoiceEmailService
             throw new NfseModuleException('PDF da NFS-e não disponível.');
         }
         $pdfFilename = $pdfService->getDownloadFilename($invoiceId);
-        $pdfTempPath = tempnam(sys_get_temp_dir(), 'opennfse_pdf_');
-        if ($pdfTempPath === false || file_put_contents($pdfTempPath, $pdfBytes) === false) {
-            throw new NfseModuleException('Falha ao preparar anexo temporário do PDF.');
-        }
 
-        $xmlTempPath = null;
         $invoice = $invoiceRepo->getInvoice($invoiceId);
         $templateData = (new EmailTemplateService())->buildNfseEmail($invoice, $nota, $invoiceId);
         $invoiceNumber = (string) ($templateData['invoice_number'] ?? $invoiceId);
@@ -99,15 +102,9 @@ final class InvoiceEmailService
                 throw new NfseModuleException('Falha ao ler o XML da NFS-e.');
             }
 
-            // Cópia temporária do XML: o arquivo armazenado nunca é entregue ao mailer do WHMCS.
-            $xmlTempPath = tempnam(sys_get_temp_dir(), 'opennfse_xml_');
-            if ($xmlTempPath === false || file_put_contents($xmlTempPath, $xmlBytes) === false) {
-                throw new NfseModuleException('Falha ao preparar anexo temporário do XML.');
-            }
-
             $attachments = [
-                $this->buildAttachment(basename($xmlAbsPath), $xmlBytes, $xmlTempPath),
-                $this->buildAttachment($pdfFilename, $pdfBytes, $pdfTempPath),
+                ['filename' => basename($xmlAbsPath), 'data' => $xmlBytes],
+                ['filename' => $pdfFilename, 'data' => $pdfBytes],
             ];
 
             $transport = $this->deliver(
@@ -122,13 +119,6 @@ final class InvoiceEmailService
             $errorMessage = $e->getMessage() !== '' ? $e->getMessage() : 'Falha ao enviar e-mail pelo WHMCS.';
             $logRepo->insert($notaId > 0 ? $notaId : null, 'EMAIL_NFSE_RESPONSE', null, $errorMessage);
             throw new NfseModuleException($errorMessage);
-        } finally {
-            if (is_file($pdfTempPath)) {
-                @unlink($pdfTempPath);
-            }
-            if (is_string($xmlTempPath) && is_file($xmlTempPath)) {
-                @unlink($xmlTempPath);
-            }
         }
 
         $logRepo->insert(
@@ -146,8 +136,9 @@ final class InvoiceEmailService
      * e registra o envio no histórico de e-mails do cliente. O envio direto pelo provedor de
      * e-mail do WHMCS só é usado quando sendmessage() não está disponível ou retorna false.
      *
-     * Cada anexo carrega filename, displayname, data (bytes) e filepath (arquivo temporário),
-     * para funcionar com qualquer um dos formatos aceitos pelo WHMCS.
+     * $attachments chega em memória (['filename' => nome exibido, 'data' => bytes]). Para o
+     * sendmessage(), cada anexo é gravado na pasta de anexos do WHMCS com nome único e
+     * removido logo depois do envio. Sem a pasta, o envio segue pelo provedor, nunca sem anexos.
      *
      * @internal Público apenas para os testes; use sendToClient().
      * @return string transporte usado: "sendmessage" ou "whmcs_provider"
@@ -161,11 +152,19 @@ final class InvoiceEmailService
 
         $sendMessage = $this->resolveSendMessage();
         $nativeAvailable = $sendMessage !== null && class_exists($this->templateClass);
+        $fallbackReason = $nativeAvailable ? 'sendmessage_returned_false' : 'sendmessage_unavailable';
 
         if ($nativeAvailable) {
             // Modelo desativado gera erro aqui, sem cair no envio direto pelo provedor.
             $this->ensureNativeEmailTemplate();
+        }
 
+        $staged = $nativeAvailable ? $this->stageNativeAttachments($attachments) : null;
+        if ($nativeAvailable && $staged === null) {
+            $fallbackReason = 'attachments_dir_unavailable';
+        }
+
+        if ($staged !== null) {
             $mergeFields = [
                 'nfse_subject' => $subject,
                 'nfse_message' => $message,
@@ -190,9 +189,10 @@ final class InvoiceEmailService
 
             ob_start();
             try {
-                $result = $sendMessage(self::EMAIL_TEMPLATE_NAME, $invoiceId, $mergeFields, true, $attachments);
+                $result = $sendMessage(self::EMAIL_TEMPLATE_NAME, $invoiceId, $mergeFields, true, $staged['attachments']);
             } finally {
                 $sendmessageOutput = trim((string) ob_get_clean());
+                $this->removeStagedFiles($staged['paths']);
             }
 
             $logRepo->insert(
@@ -221,7 +221,7 @@ final class InvoiceEmailService
             json_encode([
                 'transport' => 'whmcs_provider',
                 'stage' => 'fallback',
-                'reason' => $nativeAvailable ? 'sendmessage_returned_false' : 'sendmessage_unavailable',
+                'reason' => $fallbackReason,
             ], JSON_UNESCAPED_UNICODE),
             null
         );
@@ -243,6 +243,10 @@ final class InvoiceEmailService
             return 'whmcs_provider';
         }
 
+        if ($fallbackReason === 'attachments_dir_unavailable') {
+            throw new NfseModuleException('A pasta de anexos do WHMCS não está disponível e o envio direto pelo provedor de e-mail falhou.');
+        }
+
         if ($nativeAvailable) {
             throw new NfseModuleException('sendmessage() retornou false e o envio direto pelo provedor de e-mail do WHMCS também falhou.');
         }
@@ -251,17 +255,83 @@ final class InvoiceEmailService
     }
 
     /**
-     * Anexo compatível com as variações aceitas pelo WHMCS:
-     * filename/data (anexo em memória) e filepath/displayname (arquivo em disco).
+     * Grava os anexos na pasta de anexos do WHMCS, que é onde o sendmessage() os procura.
+     * O formato aceito é ['filepath' => nome dentro da pasta, 'filename' => o mesmo nome,
+     * 'displayname' => nome exibido ao cliente]. Retorna null (sem deixar arquivos) quando a
+     * pasta não existe, não é gravável ou alguma gravação falha.
+     *
+     * @return array{attachments: array<int, array<string, string>>, paths: array<int, string>}|null
      */
-    private function buildAttachment(string $filename, string $data, string $filepath): array
+    private function stageNativeAttachments(array $attachments): ?array
     {
-        return [
-            'filename' => $filename,
-            'displayname' => $filename,
-            'data' => $data,
-            'filepath' => $filepath,
-        ];
+        $dir = $this->resolveAttachmentsDir();
+        if ($dir === '' || !is_dir($dir) || !is_writable($dir) || $attachments === []) {
+            return null;
+        }
+
+        $staged = ['attachments' => [], 'paths' => []];
+        try {
+            foreach ($attachments as $attachment) {
+                $displayName = trim((string) ($attachment['filename'] ?? ''));
+                $data = (string) ($attachment['data'] ?? '');
+                if ($displayName === '' || $data === '') {
+                    throw new \RuntimeException('Anexo vazio.');
+                }
+
+                $uniqueName = 'opennfse_' . bin2hex(random_bytes(8)) . '_' . $this->sanitizeAttachmentName($displayName);
+                $path = $dir . DIRECTORY_SEPARATOR . $uniqueName;
+                $handle = @fopen($path, 'xb');
+                if ($handle === false) {
+                    throw new \RuntimeException('Falha ao criar anexo.');
+                }
+                $staged['paths'][] = $path;
+                $written = @fwrite($handle, $data);
+                fclose($handle);
+                if ($written !== strlen($data)) {
+                    throw new \RuntimeException('Falha ao gravar anexo.');
+                }
+
+                $staged['attachments'][] = [
+                    'filepath' => $uniqueName,
+                    'filename' => $uniqueName,
+                    'displayname' => $displayName,
+                ];
+            }
+        } catch (\Throwable $e) {
+            $this->removeStagedFiles($staged['paths']);
+            return null;
+        }
+
+        return $staged;
+    }
+
+    /** @param array<int, string> $paths */
+    private function removeStagedFiles(array $paths): void
+    {
+        foreach ($paths as $path) {
+            if (is_file($path)) {
+                @unlink($path);
+            }
+        }
+    }
+
+    private function resolveAttachmentsDir(): string
+    {
+        $dir = $this->attachmentsDir;
+        if ($dir === null) {
+            global $attachments_dir;
+            $dir = is_string($attachments_dir ?? null) ? $attachments_dir : '';
+        }
+
+        return rtrim(trim($dir), '/\\');
+    }
+
+    private function sanitizeAttachmentName(string $name): string
+    {
+        $name = (string) preg_replace('/[^A-Za-z0-9._-]+/', '_', basename($name));
+        $name = ltrim($name, '.');
+
+        return $name !== '' ? $name : 'anexo';
     }
 
     /** Resumo dos anexos para log: só nome e tamanho, nunca o conteúdo. */

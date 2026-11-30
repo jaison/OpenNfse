@@ -15,6 +15,8 @@ use WHMCS\Mail\Template;
 final class InvoiceEmailServiceTest extends TestCase
 {
     private const TEMPLATE_NAME = 'OpenNfse - Envio de NFS-e';
+    private const XML_NAME = 'nfse_123.xml';
+    private const PDF_NAME = 'danfse_123.pdf';
     private const XML_BYTES = '<NFSe><infNFSe Id="NFS-TESTE"/></NFSe>';
     private const PDF_BYTES = "%PDF-1.4\n%teste\n";
 
@@ -24,8 +26,7 @@ final class InvoiceEmailServiceTest extends TestCase
     /** @var array<int, array> chamadas recebidas pelo envio direto falso */
     private array $providerCalls = [];
 
-    /** @var array<int, string> */
-    private array $tempFiles = [];
+    private string $attachmentsDir;
 
     protected function setUp(): void
     {
@@ -33,15 +34,16 @@ final class InvoiceEmailServiceTest extends TestCase
         Template::reset();
         $this->sendCalls = [];
         $this->providerCalls = [];
+        $this->attachmentsDir = sys_get_temp_dir() . '/opennfse_attachments_' . bin2hex(random_bytes(4));
+        mkdir($this->attachmentsDir, 0700);
     }
 
     protected function tearDown(): void
     {
-        foreach ($this->tempFiles as $path) {
-            if (is_file($path)) {
-                @unlink($path);
-            }
+        foreach (glob($this->attachmentsDir . '/*') ?: [] as $path) {
+            @unlink($path);
         }
+        @rmdir($this->attachmentsDir);
         Capsule::reset();
         Template::reset();
     }
@@ -51,7 +53,7 @@ final class InvoiceEmailServiceTest extends TestCase
         Template::$existing = $this->existingTemplate();
         $service = $this->service($this->fakeSendmessage(true), $this->fakeProvider(true));
 
-        $transport = $service->deliver(10, 5, $this->client(), $this->templateData(), $this->attachments(), new LogRepository());
+        $transport = $this->deliver($service);
 
         $this->assertSame('sendmessage', $transport);
         $this->assertCount(1, $this->sendCalls);
@@ -69,83 +71,125 @@ final class InvoiceEmailServiceTest extends TestCase
         $this->assertArrayHasKey('nfse_plain_message', $fields);
     }
 
-    public function testSendmessageReceivesXmlAndPdfAttachmentsWithBytesAndFiles(): void
+    public function testSendmessageReceivesAttachmentsInsideWhmcsAttachmentsDir(): void
     {
         Template::$existing = $this->existingTemplate();
         $service = $this->service($this->fakeSendmessage(true), $this->fakeProvider(true));
 
-        $service->deliver(10, 5, $this->client(), $this->templateData(), $this->attachments(), new LogRepository());
+        $this->deliver($service);
 
         $attachments = $this->sendCalls[0][4];
         $this->assertCount(2, $attachments);
 
-        $byName = [];
+        $expected = [self::XML_NAME => self::XML_BYTES, self::PDF_NAME => self::PDF_BYTES];
         foreach ($attachments as $attachment) {
-            $byName[$attachment['filename']] = $attachment;
+            $this->assertSame(['filepath', 'filename', 'displayname'], array_keys($attachment));
+            $this->assertSame($attachment['filepath'], $attachment['filename']);
+            $this->assertSame(basename($attachment['filepath']), $attachment['filepath']);
+            $this->assertMatchesRegularExpression(
+                '/^opennfse_[0-9a-f]{16}_' . preg_quote($attachment['displayname'], '/') . '$/',
+                $attachment['filepath']
+            );
+            $this->assertArrayHasKey($attachment['displayname'], $expected);
+            // O arquivo existe na pasta de anexos durante o envio, com o conteúdo certo.
+            $this->assertSame(
+                $expected[$attachment['displayname']],
+                $this->sendCalls[0]['file_contents'][$attachment['filepath']]
+            );
+            unset($expected[$attachment['displayname']]);
         }
-        $this->assertArrayHasKey('nfse-123.xml', $byName);
-        $this->assertArrayHasKey('nfse-123.pdf', $byName);
-        $this->assertSame(self::XML_BYTES, $byName['nfse-123.xml']['data']);
-        $this->assertSame(self::PDF_BYTES, $byName['nfse-123.pdf']['data']);
+        $this->assertSame([], $expected);
 
-        foreach ($attachments as $attachment) {
-            $this->assertSame($attachment['filename'], $attachment['displayname']);
-            $this->assertNotSame('', $attachment['data']);
-            // O arquivo precisa existir no momento do envio.
-            $this->assertSame($attachment['data'], $this->sendCalls[0]['file_contents'][$attachment['filename']]);
-        }
+        // Removidos depois do envio.
+        $this->assertSame([], glob($this->attachmentsDir . '/*') ?: []);
     }
 
-    public function testAttachmentFormatCarriesFilenameDataAndFilepath(): void
+    public function testStagedFilesAreRemovedWhenSendmessageThrows(): void
     {
-        $method = new \ReflectionMethod(InvoiceEmailService::class, 'buildAttachment');
-        $method->setAccessible(true);
+        Template::$existing = $this->existingTemplate();
+        $sendmessage = function (...$args): bool {
+            $this->sendCalls[] = $args;
+            throw new \RuntimeException('falha simulada');
+        };
+        $service = $this->service($sendmessage, $this->fakeProvider(true));
 
-        $attachment = $method->invoke(new InvoiceEmailService(), 'nota.xml', self::XML_BYTES, '/tmp/opennfse_xml_x');
+        try {
+            $this->deliver($service);
+            $this->fail('Era esperada a exceção do sendmessage().');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('falha simulada', $e->getMessage());
+        }
 
-        $this->assertSame([
-            'filename' => 'nota.xml',
-            'displayname' => 'nota.xml',
-            'data' => self::XML_BYTES,
-            'filepath' => '/tmp/opennfse_xml_x',
-        ], $attachment);
+        $this->assertCount(1, $this->sendCalls);
+        $this->assertSame([], glob($this->attachmentsDir . '/*') ?: []);
     }
 
-    public function testLogsNeverContainAttachmentBytes(): void
+    public function testFallsBackToProviderWhenAttachmentsDirIsUnavailable(): void
+    {
+        Template::$existing = $this->existingTemplate();
+        $service = new InvoiceEmailService(
+            $this->fakeSendmessage(true),
+            $this->fakeProvider(true),
+            null,
+            $this->attachmentsDir . '/inexistente'
+        );
+
+        $transport = $this->deliver($service);
+
+        $this->assertSame('whmcs_provider', $transport);
+        $this->assertSame([], $this->sendCalls);
+        $this->assertCount(1, $this->providerCalls);
+        $this->assertLogContains('attachments_dir_unavailable');
+    }
+
+    public function testFallsBackToProviderWhenAttachmentsDirIsEmpty(): void
+    {
+        Template::$existing = $this->existingTemplate();
+        $service = new InvoiceEmailService($this->fakeSendmessage(true), $this->fakeProvider(true), null, '');
+
+        $this->assertSame('whmcs_provider', $this->deliver($service));
+        $this->assertSame([], $this->sendCalls);
+        $this->assertLogContains('attachments_dir_unavailable');
+    }
+
+    public function testProviderReceivesInMemoryAttachments(): void
     {
         Template::$existing = $this->existingTemplate();
         $service = $this->service($this->fakeSendmessage(false), $this->fakeProvider(true));
 
-        $service->deliver(10, 5, $this->client(), $this->templateData(), $this->attachments(), new LogRepository());
-
-        $logs = json_encode(Capsule::$inserts['mod_opennfse_logs'] ?? []);
-        $this->assertStringNotContainsString('infNFSe', (string) $logs);
-        $this->assertStringNotContainsString('%PDF', (string) $logs);
-        $this->assertStringContainsString('nfse-123.pdf', (string) $logs);
-    }
-
-    public function testProviderIsUsedWhenSendmessageReturnsFalse(): void
-    {
-        Template::$existing = $this->existingTemplate();
-        $service = $this->service($this->fakeSendmessage(false), $this->fakeProvider(true));
-
-        $transport = $service->deliver(10, 5, $this->client(), $this->templateData(), $this->attachments(), new LogRepository());
+        $transport = $this->deliver($service);
 
         $this->assertSame('whmcs_provider', $transport);
         $this->assertCount(1, $this->sendCalls);
         $this->assertCount(1, $this->providerCalls);
         $this->assertSame('cliente@example.com', $this->providerCalls[0][0]['email']);
-        $this->assertCount(2, $this->providerCalls[0][4]);
+        $this->assertSame($this->attachments(), $this->providerCalls[0][4]);
         $this->assertLogContains('sendmessage_returned_false');
+        $this->assertSame([], glob($this->attachmentsDir . '/*') ?: []);
+    }
+
+    public function testLogsNeverContainAttachmentBytesOrPaths(): void
+    {
+        Template::$existing = $this->existingTemplate();
+        $service = $this->service($this->fakeSendmessage(false), $this->fakeProvider(true));
+
+        $this->deliver($service);
+
+        $logs = (string) json_encode(Capsule::$inserts['mod_opennfse_logs'] ?? [], JSON_UNESCAPED_SLASHES);
+        $this->assertStringNotContainsString('infNFSe', $logs);
+        $this->assertStringNotContainsString('%PDF', $logs);
+        $this->assertStringNotContainsString($this->attachmentsDir, $logs);
+        $this->assertStringNotContainsString('opennfse_', $logs);
+        $this->assertStringContainsString(self::PDF_NAME, $logs);
     }
 
     public function testProviderIsUsedWhenSendmessageIsUnavailable(): void
     {
         // Sem callable injetado e sem a função global sendmessage() nos testes.
         $this->assertFalse(function_exists('sendmessage'));
-        $service = new InvoiceEmailService(null, $this->fakeProvider(true));
+        $service = new InvoiceEmailService(null, $this->fakeProvider(true), null, $this->attachmentsDir);
 
-        $transport = $service->deliver(10, 5, $this->client(), $this->templateData(), $this->attachments(), new LogRepository());
+        $transport = $this->deliver($service);
 
         $this->assertSame('whmcs_provider', $transport);
         $this->assertCount(1, $this->providerCalls);
@@ -155,9 +199,14 @@ final class InvoiceEmailServiceTest extends TestCase
 
     public function testProviderIsUsedWhenTemplateClassIsUnavailable(): void
     {
-        $service = new InvoiceEmailService($this->fakeSendmessage(true), $this->fakeProvider(true), 'WHMCS\\Mail\\ClasseInexistente');
+        $service = new InvoiceEmailService(
+            $this->fakeSendmessage(true),
+            $this->fakeProvider(true),
+            'WHMCS\\Mail\\ClasseInexistente',
+            $this->attachmentsDir
+        );
 
-        $transport = $service->deliver(10, 5, $this->client(), $this->templateData(), $this->attachments(), new LogRepository());
+        $transport = $this->deliver($service);
 
         $this->assertSame('whmcs_provider', $transport);
         $this->assertSame([], $this->sendCalls);
@@ -171,7 +220,7 @@ final class InvoiceEmailServiceTest extends TestCase
 
         $this->expectException(NfseModuleException::class);
         $this->expectExceptionMessage('sendmessage() retornou false');
-        $service->deliver(10, 5, $this->client(), $this->templateData(), $this->attachments(), new LogRepository());
+        $this->deliver($service);
     }
 
     public function testExistingTemplateIsNotOverwritten(): void
@@ -182,8 +231,7 @@ final class InvoiceEmailServiceTest extends TestCase
         $template->fromName = 'Financeiro';
         Template::$existing = $template;
 
-        $service = $this->service($this->fakeSendmessage(true), $this->fakeProvider(true));
-        $service->deliver(10, 5, $this->client(), $this->templateData(), $this->attachments(), new LogRepository());
+        $this->deliver($this->service($this->fakeSendmessage(true), $this->fakeProvider(true)));
 
         $this->assertSame([], Template::$saved);
         $this->assertSame('Assunto do admin {$nfse_fatura}', $template->subject);
@@ -193,8 +241,7 @@ final class InvoiceEmailServiceTest extends TestCase
 
     public function testTemplateIsCreatedWhenMissing(): void
     {
-        $service = $this->service($this->fakeSendmessage(true), $this->fakeProvider(true));
-        $service->deliver(10, 5, $this->client(), $this->templateData(), $this->attachments(), new LogRepository());
+        $this->deliver($this->service($this->fakeSendmessage(true), $this->fakeProvider(true)));
 
         $this->assertCount(1, Template::$saved);
         $created = Template::$saved[0];
@@ -215,7 +262,7 @@ final class InvoiceEmailServiceTest extends TestCase
         $service = $this->service($this->fakeSendmessage(true), $this->fakeProvider(true));
 
         try {
-            $service->deliver(10, 5, $this->client(), $this->templateData(), $this->attachments(), new LogRepository());
+            $this->deliver($service);
             $this->fail('Era esperado erro de modelo desativado.');
         } catch (NfseModuleException $e) {
             $this->assertStringContainsString('"OpenNfse - Envio de NFS-e" está desativado', $e->getMessage());
@@ -226,6 +273,7 @@ final class InvoiceEmailServiceTest extends TestCase
         $this->assertSame([], Template::$saved);
         $this->assertSame([], $this->sendCalls);
         $this->assertSame([], $this->providerCalls);
+        $this->assertSame([], glob($this->attachmentsDir . '/*') ?: []);
     }
 
     public function testTemplateDataExposesNumeroAndEmissao(): void
@@ -246,7 +294,12 @@ final class InvoiceEmailServiceTest extends TestCase
 
     private function service(callable $sendmessage, callable $provider): InvoiceEmailService
     {
-        return new InvoiceEmailService($sendmessage, $provider);
+        return new InvoiceEmailService($sendmessage, $provider, null, $this->attachmentsDir);
+    }
+
+    private function deliver(InvoiceEmailService $service): string
+    {
+        return $service->deliver(10, 5, $this->client(), $this->templateData(), $this->attachments(), new LogRepository());
     }
 
     private function fakeSendmessage($result): callable
@@ -254,8 +307,8 @@ final class InvoiceEmailServiceTest extends TestCase
         return function (...$args) use ($result) {
             $contents = [];
             foreach ($args[4] ?? [] as $attachment) {
-                $path = (string) ($attachment['filepath'] ?? '');
-                $contents[$attachment['filename']] = is_file($path) ? file_get_contents($path) : null;
+                $path = $this->attachmentsDir . '/' . (string) ($attachment['filepath'] ?? '');
+                $contents[$attachment['filepath']] = is_file($path) ? file_get_contents($path) : null;
             }
             $args['file_contents'] = $contents;
             $this->sendCalls[] = $args;
@@ -299,23 +352,10 @@ final class InvoiceEmailServiceTest extends TestCase
 
     private function attachments(): array
     {
-        $method = new \ReflectionMethod(InvoiceEmailService::class, 'buildAttachment');
-        $method->setAccessible(true);
-        $service = new InvoiceEmailService();
-
         return [
-            $method->invoke($service, 'nfse-123.xml', self::XML_BYTES, $this->tempFile(self::XML_BYTES)),
-            $method->invoke($service, 'nfse-123.pdf', self::PDF_BYTES, $this->tempFile(self::PDF_BYTES)),
+            ['filename' => self::XML_NAME, 'data' => self::XML_BYTES],
+            ['filename' => self::PDF_NAME, 'data' => self::PDF_BYTES],
         ];
-    }
-
-    private function tempFile(string $contents): string
-    {
-        $path = (string) tempnam(sys_get_temp_dir(), 'opennfse_test_');
-        file_put_contents($path, $contents);
-        $this->tempFiles[] = $path;
-
-        return $path;
     }
 
     private function assertLogContains(string $needle): void
