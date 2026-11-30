@@ -60,7 +60,13 @@ final class DpsBuilderServiceTest extends TestCase
             7
         );
 
-        return (new \Nfse\Xml\DpsXmlBuilder())->build($dps);
+        return self::xmlFor($dps);
+    }
+
+    /** XML com o pacote que o módulo escolheu para a DPS (o mesmo do envio). */
+    private static function xmlFor(object $dps): string
+    {
+        return (new \Nfse\Xml\DpsXmlBuilder(DpsLayoutService::schemaForDps($dps)))->build($dps);
     }
 
     private function clientePfSemEndereco(): array
@@ -96,6 +102,17 @@ final class DpsBuilderServiceTest extends TestCase
         $this->assertSame(AddonVersion::verAplic(), $m[1]);
         $this->assertStringStartsWith('whmcs-nfse/' . preg_replace('/-.*$/', '', (string) AddonVersion::current()), $m[1]);
         $this->assertLessThanOrEqual(20, strlen($m[1]));
+    }
+
+    public function testDhEmiTemFolgaEDCompetAcompanha(): void
+    {
+        $xml = $this->buildXml($this->config(DpsLayoutService::MODE_NT009), $this->clientePfSemEndereco(), '100.00');
+
+        $this->assertSame(1, preg_match('#<dhEmi>([^<]*)</dhEmi>#', $xml, $dh));
+        $this->assertSame(1, preg_match('#<dCompet>([^<]*)</dCompet>#', $xml, $dc));
+        $this->assertStringEndsWith('-03:00', $dh[1]);
+        $this->assertLessThanOrEqual(time() - \OpenNfse\Helpers\BrasiliaTime::FOLGA_DHEMI_SECONDS, (new \DateTimeImmutable($dh[1]))->getTimestamp());
+        $this->assertSame(substr($dh[1], 0, 10), $dc[1]);
     }
 
     public function testVServMoedaAlwaysHasTwoDecimals(): void

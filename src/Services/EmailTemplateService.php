@@ -40,6 +40,8 @@ final class EmailTemplateService
             'message' => $message,
             'plain_text_message' => $plainTextMessage,
             'invoice_number' => $invoiceNumber,
+            'numero_nf' => $numeroNf !== '' ? $numeroNf : '-',
+            'emitida_em' => $emitidaEm,
         ];
     }
 

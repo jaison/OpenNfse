@@ -23,6 +23,7 @@ use OpenNfse\Services\InvoiceLockService;
 use OpenNfse\Services\NfseService;
 use OpenNfse\Services\ManualQueueResolveService;
 use OpenNfse\Services\QueueErrorClassifierService;
+use OpenNfse\Services\QueueRetryFeedback;
 use OpenNfse\Services\QueueService;
 use OpenNfse\Services\QueueStatePolicy;
 use OpenNfse\Services\StorageService;
@@ -67,6 +68,17 @@ final class QueueController
                 'Item marcado como resolvido',
                 'O erro saiu da lista de pendências. Nenhuma NFS-e foi emitida ou cancelada.'
             );
+        } elseif (QueueRetryFeedback::handles($msg)) {
+            $retryQueueId = (int) ($_REQUEST['retry_qid'] ?? 0);
+            $blockReason = null;
+            if ($msg === QueueRetryFeedback::BLOCKED && $retryQueueId > 0) {
+                $retryRow = (new QueueRepository())->findById($retryQueueId);
+                $blockReason = $retryRow ? QueueStatePolicy::manualRetryBlockReason((array) $retryRow, time()) : null;
+            }
+            $callout = QueueRetryFeedback::callout($msg, (int) ($_REQUEST['retry_inv'] ?? 0), $blockReason);
+            if ($callout !== null) {
+                echo Ui::callout($callout['tone'], $callout['title'], $callout['body']);
+            }
         }
 
         $statusFilter = trim((string) ($_REQUEST['status'] ?? ''));
@@ -544,17 +556,18 @@ final class QueueController
         $queueRepo = new QueueRepository();
         $row = $queueRepo->findById($queueId);
         if (!$row) {
-            Module::ui()->renderError('Item da fila não encontrado.');
-            return;
-        }
-        $blockReason = QueueStatePolicy::manualRetryBlockReason($row, time());
-        if ($blockReason !== null) {
-            Module::ui()->renderError($blockReason);
+            $this->redirectFila(['msg' => QueueRetryFeedback::NOT_FOUND], true);
             return;
         }
 
         $status = (string) ($row['status'] ?? '');
         $invoiceId = (int) ($row['invoiceid'] ?? 0);
+        $feedback = ['retry_inv' => $invoiceId, 'retry_qid' => $queueId];
+
+        if (QueueStatePolicy::manualRetryBlockReason($row, time()) !== null) {
+            $this->redirectFila(['msg' => QueueRetryFeedback::BLOCKED] + $feedback, true);
+            return;
+        }
 
         // RUNNING travado: só reprocessa se nenhum lote estiver vivo (lock do cron livre), para não
         // mexer num item que ainda está na vez de um lote lento. Ordem cron -> fatura, como no lote.
@@ -564,18 +577,22 @@ final class QueueController
             $cronLock = new CronLockService();
             $cronLockName = $cronLock->cronLockName();
             if (!$cronLock->acquire($cronLockName)) {
-                Module::ui()->renderError('Processamento da fila em andamento. Tente novamente em instantes.');
+                $this->redirectFila(['msg' => QueueRetryFeedback::QUEUE_BUSY] + $feedback, true);
                 return;
             }
         }
 
         try {
-            $this->resetItemForManualRetry($queueRepo, $row, $queueId, $status, $invoiceId);
+            $result = $this->resetItemForManualRetry($queueRepo, $row, $queueId, $status, $invoiceId);
         } finally {
             if ($cronLock !== null) {
                 $cronLock->release($cronLockName);
             }
         }
+
+        // Volta para a fila (com filtros e página) para permitir reprocessar outros itens em sequência.
+        // O redirect encerra o script (exit), por isso fica fora do try/finally.
+        $this->redirectFila(['msg' => $result] + $feedback, true);
     }
 
     private function resetItemForManualRetry(
@@ -584,20 +601,16 @@ final class QueueController
         int $queueId,
         string $status,
         int $invoiceId
-    ): void {
+    ): string {
         $lock = new InvoiceLockService();
         if (!$lock->acquire($invoiceId)) {
-            Module::ui()->renderError(InvoiceLockService::BUSY_MESSAGE);
-            return;
+            return QueueRetryFeedback::INVOICE_BUSY;
         }
 
         try {
             // Uma fatura só pode ter um item ativo: um ERROR não volta se já houver outro em andamento.
             if ($status === 'ERROR' && $queueRepo->hasActiveOtherThan($invoiceId, $queueId)) {
-                Module::ui()->renderError(
-                    'Já existe outro item ativo na fila para esta fatura. Reprocessar este item criaria duplicidade.'
-                );
-                return;
+                return QueueRetryFeedback::DUPLICATE;
             }
 
             $adminId = (int) ($_SESSION['adminid'] ?? 0);
@@ -629,18 +642,13 @@ final class QueueController
                     'O status do item mudou antes do reprocessar.',
                     $correlationId !== '' ? $correlationId : null
                 );
-                Module::ui()->renderError(
-                    'O status do item mudou durante a operação. Atualize a tela da fila e tente de novo.'
-                );
-                return;
+                return QueueRetryFeedback::CONFLICT;
             }
         } finally {
             $lock->release($invoiceId);
         }
 
-        Module::ui()->renderSuccess(
-            'Tentativas automáticas reiniciadas: o item voltou para PENDING e será processado no próximo ciclo da fila.'
-        );
+        return QueueRetryFeedback::DONE;
     }
 
     public function filaProcessNow(): void

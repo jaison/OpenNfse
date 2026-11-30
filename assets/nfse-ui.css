@@ -64,6 +64,17 @@
   font-weight: 700;
 }
 
+.nfse-status-queued {
+  color: #31708f;
+  font-weight: 700;
+}
+
+.nfse-previous-attempt > summary {
+  display: list-item;
+  cursor: pointer;
+  color: #31708f;
+}
+
 .nfse-chave {
   word-break: break-all;
   overflow-wrap: anywhere;

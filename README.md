@@ -356,7 +356,7 @@ O `vendor-scoped/` leva só as dependências de produção:
 
 ### Versão da SDK nfse-php
 
-O módulo usa a release oficial `v1.24.0-beta` da SDK, fixada no `composer.json` (`"nfse-nacional/nfse-php": "1.24.0-beta"`), sem patches locais. Essa versão já traz as correções que antes eram aplicadas por patch: `vServMoeda` com duas casas, verificação TLS de cadeia e nome (com o IP de Catanduva fixado via `CURLOPT_RESOLVE`), connect timeout de 10s e a ordem de `xDescServ` e `finNFSe` do leiaute da NT 009.
+O módulo usa a release oficial `v1.27.0-beta` da SDK, fixada no `composer.json` (`"nfse-nacional/nfse-php": "1.27.0-beta"`), sem patches locais. Essa versão traz os pacotes de esquemas da DPS lado a lado (`20260209`, o de produção até 06/12/2026, e `20261124`, da NT 009 Release 2), e o módulo informa à SDK qual pacote usar em cada emissão. Também traz as correções que antes eram aplicadas por patch: `vServMoeda` com duas casas, verificação TLS de cadeia e nome e connect timeout de 10s.
 
 Para trocar de versão, altere o `composer.json`, rode `composer update nfse-nacional/nfse-php`, `composer test` e `composer run scope`, e confira se o diff de `vendor-scoped/` só traz o que mudou na SDK.
 

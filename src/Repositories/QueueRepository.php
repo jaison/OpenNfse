@@ -39,6 +39,26 @@ final class QueueRepository
     }
 
     /**
+     * Status do item ativo da fatura (PENDING, RUNNING ou WAIT_STATUS), ou null se não houver.
+     */
+    public function activeStatus(int $invoiceId): ?string
+    {
+        $row = Capsule::table('mod_opennfse_queue')
+            ->where('invoiceid', $invoiceId)
+            ->whereIn('status', ['PENDING', 'RUNNING', 'WAIT_STATUS'])
+            ->orderBy('id', 'desc')
+            ->first();
+
+        if ($row === null) {
+            return null;
+        }
+
+        $status = (string) (is_array($row) ? ($row['status'] ?? '') : ($row->status ?? ''));
+
+        return in_array($status, ['PENDING', 'RUNNING', 'WAIT_STATUS'], true) ? $status : null;
+    }
+
+    /**
      * Estado atual da fila para o card "Fila agora" da Dashboard, numa consulta só:
      * contagem por status em aberto e o created_at do PENDING mais antigo.
      *

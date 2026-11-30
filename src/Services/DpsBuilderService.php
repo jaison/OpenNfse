@@ -8,12 +8,13 @@ use OpenNfse\Exceptions\NfseModuleException;
 use OpenNfse\Exceptions\NfseValidationException;
 use OpenNfse\Helpers\AddonVersion;
 use OpenNfse\Helpers\BacenCurrency;
+use OpenNfse\Helpers\BrasiliaTime;
 use OpenNfse\Helpers\EnderecoParser;
 use WHMCS\Database\Capsule;
 
 final class DpsBuilderService
 {
-    public function build(array $config, array $invoice, array $items, array $client, string $tomadorCpfCnpj, int $numeroDps, ?string $forcedIdDps = null): object
+    public function build(array $config, array $invoice, array $items, array $client, string $tomadorCpfCnpj, int $numeroDps, ?string $forcedIdDps = null, ?\DateTimeInterface $agora = null): object
     {
         $this->assertSdkAvailable();
 
@@ -278,6 +279,8 @@ final class DpsBuilderService
                 $tpMoeda = $bacenCode;
             }
 
+            // O valor na moeda vai em vServMoeda (pacote 20260209) ou em vFatura
+            // (pacote 20261124); a chave certa é escolhida depois do leiaute.
             $comExt = [
                 'mdPrestacao' => '1',
                 'vincPrest' => '0',
@@ -292,21 +295,34 @@ final class DpsBuilderService
             $serv['comExt'] = $comExt;
         }
 
+        // Um só instante para o dhEmi e para a escolha do leiaute. A Sefin
+        // valida o XML pelo pacote vigente quando recebe a DPS, então a virada
+        // segue o relógio do envio (o dhEmi só recua a folga da E0008).
+        $agora = $agora !== null ? \DateTimeImmutable::createFromInterface($agora) : new \DateTimeImmutable('now');
         $layoutService = new DpsLayoutService();
-        $layout = $layoutService->effectiveLayout($config);
+        $layout = $layoutService->effectiveLayout($config, $agora);
+
+        if ($layout === DpsLayoutService::LAYOUT_NT009 && isset($serv['comExt']['vServMoeda'])) {
+            // NT 009 Release 2: vServMoeda passou a se chamar vFatura (opcional).
+            $serv['comExt']['vFatura'] = $serv['comExt']['vServMoeda'];
+            unset($serv['comExt']['vServMoeda']);
+        }
+
+        $emissao = BrasiliaTime::dpsEmissao($agora);
 
         $infDps = [
             '@attributes' => ['Id' => $idDps],
             'tpAmb' => $tpAmb,
-            'dhEmi' => (new \DateTimeImmutable('now'))->format('Y-m-d\TH:i:sP'),
+            'dhEmi' => $emissao['dhEmi'],
             'verAplic' => AddonVersion::verAplic(),
             'serie' => $serieDps,
             'nDPS' => (string) $numeroDps,
-            'dCompet' => date('Y-m-d'),
+            'dCompet' => $emissao['dCompet'],
             'tpEmit' => $tpEmit,
         ];
-        // finNFSe só existe no leiaute da NT 009; a SDK também usa a presença
-        // dele para colocar xDescServ depois de cNBS.
+        // finNFSe e indDest só existem no leiaute da NT 009 (pacote 20261124),
+        // e a presença deles é o que DpsLayoutService::layoutFromDps() lê para
+        // escolher o pacote na hora de gerar o XML e de enviar.
         if ($layout === DpsLayoutService::LAYOUT_NT009) {
             $infDps['finNFSe'] = DpsLayoutService::FIN_NFSE_REGULAR;
         }
@@ -314,6 +330,13 @@ final class DpsBuilderService
             'cLocEmi' => $codigoIbge,
             'prest' => $prest,
             'toma' => $toma,
+        ];
+        if ($layout === DpsLayoutService::LAYOUT_NT009) {
+            // Obrigatório no pacote 20261124, logo depois de toma. O módulo não
+            // informa destinatário diferente do tomador (sem grupo dest).
+            $infDps['indDest'] = DpsLayoutService::IND_DEST_TOMADOR;
+        }
+        $infDps += [
             'serv' => $serv,
             'valores' => [
                 'vServPrest' => [

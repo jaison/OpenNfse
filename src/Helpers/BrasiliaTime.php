@@ -17,6 +17,13 @@ final class BrasiliaTime
     public const OFFSET_SECONDS = -10800;
 
     /**
+     * Folga, em segundos, subtraída do dhEmi da DPS. A Sefin rejeita com E0008 uma
+     * DPS cujo dhEmi seja posterior ao seu horário de processamento, e o relógio
+     * dela pode estar atrás do horário oficial.
+     */
+    public const FOLGA_DHEMI_SECONDS = 120;
+
+    /**
      * Offset atual, em segundos, do fuso do servidor (ou do fuso informado).
      */
     public static function serverOffsetSeconds(?string $timezone = null): int
@@ -69,5 +76,24 @@ final class BrasiliaTime
         }
 
         return strcmp($datePaid, $emitidaServer) > 0;
+    }
+
+    /**
+     * dhEmi e dCompet da DPS, no horário de Brasília, a partir do mesmo instante.
+     * O dhEmi recua a folga; o dCompet é a data desse dhEmi, para não ficar depois dele.
+     *
+     * @return array{dhEmi: string, dCompet: string}
+     */
+    public static function dpsEmissao(?\DateTimeInterface $agora = null): array
+    {
+        $agora = $agora !== null ? \DateTimeImmutable::createFromInterface($agora) : new \DateTimeImmutable('now');
+        $emissao = $agora
+            ->setTimezone(new \DateTimeZone('-03:00'))
+            ->modify(sprintf('-%d seconds', self::FOLGA_DHEMI_SECONDS));
+
+        return [
+            'dhEmi' => $emissao->format('Y-m-d\\TH:i:sP'),
+            'dCompet' => $emissao->format('Y-m-d'),
+        ];
     }
 }

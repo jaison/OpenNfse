@@ -17,10 +17,15 @@ class ValoresData extends Dto
     #[MapFrom('vDescCondIncond')]
     public ?\Nfse\Dto\Nfse\DescontoData $desconto = null;
     /**
-     * Deduções e reduções da base de cálculo.
+     * Deduções e reduções da base de cálculo. Pacote 20260209.
      */
     #[MapFrom('vDedRed')]
     public ?\Nfse\Dto\Nfse\DeducaoReducaoData $deducaoReducao = null;
+    /**
+     * Ajuste da base de cálculo do ISSQN e/ou IBS/CBS.
+     */
+    #[MapFrom('vAjusteBC')]
+    public ?\Nfse\Dto\Nfse\AjusteBaseCalculoData $ajusteBaseCalculo = null;
     /**
      * Informações sobre a tributação do serviço.
      */

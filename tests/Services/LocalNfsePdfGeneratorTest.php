@@ -22,7 +22,7 @@ final class LocalNfsePdfGeneratorTest extends TestCase
         parent::tearDown();
     }
 
-    private function xml(string $ibscbs = '', string $tomaEnd = ''): string
+    private function xml(string $ibscbs = '', string $tomaEnd = '', string $finNfse = '', string $aposToma = ''): string
     {
         $tomaEnd = $tomaEnd !== '' ? $tomaEnd
             : '<end><endNac><cMun>4207502</cMun><CEP>89080000</CEP></endNac><xLgr>Rua Exemplo</xLgr><nro>10</nro><xBairro>Centro</xBairro></end>';
@@ -39,9 +39,9 @@ final class LocalNfsePdfGeneratorTest extends TestCase
             . '<cMun>4208203</cMun><UF>SC</UF><CEP>88300000</CEP></enderNac></emit>'
             . '<valores><vLiq>10.00</vLiq></valores>'
             . '<DPS><infDPS Id="DPS1"><tpAmb>2</tpAmb><dhEmi>2026-11-16T09:59:00-03:00</dhEmi>'
-            . '<serie>900</serie><nDPS>1</nDPS><dCompet>2026-11-16</dCompet><tpEmit>1</tpEmit><cLocEmi>4208203</cLocEmi>'
+            . '<serie>900</serie><nDPS>1</nDPS><dCompet>2026-11-16</dCompet><tpEmit>1</tpEmit>' . $finNfse . '<cLocEmi>4208203</cLocEmi>'
             . '<prest><CNPJ>00000000000191</CNPJ></prest>'
-            . '<toma><CPF>00000000191</CPF><xNome>Tomador Teste</xNome>' . $tomaEnd . '</toma>'
+            . '<toma><CPF>00000000191</CPF><xNome>Tomador Teste</xNome>' . $tomaEnd . '</toma>' . $aposToma
             . '<serv><locPrest><cLocPrestacao>4208203</cLocPrestacao></locPrest>'
             . '<cServ><cTribNac>010301</cTribNac><xDescServ>Teste</xDescServ><cNBS>115061000</cNBS></cServ></serv>'
             . '<valores><vServPrest><vServ>10.00</vServ></vServPrest>'
@@ -170,4 +170,92 @@ final class LocalNfsePdfGeneratorTest extends TestCase
         self::assertSame(1, $pdf->getNumPages());
         self::assertStringStartsWith('%PDF-', (string) $pdf->Output('', 'S'));
     }
+
+    public function testNt009FinNfseInInfDpsIsShown(): void
+    {
+        $g = $this->generator()->parseXml($this->xml('', '', '<finNFSe>0</finNFSe>', '<indDest>0</indDest>'));
+        $data = $g->getData();
+
+        self::assertSame('0', $data['finNFSe']);
+        self::assertSame('0', $data['indDest']);
+        self::assertSame('NFS-e regular', $this->call($g, 'mapFinNFSe', $data['finNFSe']));
+    }
+
+    public function testFinNfseInsideIbscbsStillWorks(): void
+    {
+        $ibscbs = '<IBSCBS><finNFSe>0</finNFSe><indFinal>0</indFinal><cIndOp>100301</cIndOp><indDest>0</indDest>'
+            . '<valores><trib><gIBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib></gIBSCBS></trib></valores></IBSCBS>';
+        $data = $this->generator()->parseXml($this->xml($ibscbs))->getData();
+
+        self::assertSame('0', $data['finNFSe']);
+        self::assertSame('0', $data['indDest']);
+        self::assertSame('000', $data['ibscbs']['CST']);
+        self::assertSame('000001', $data['ibscbs']['cClassTrib']);
+    }
+
+    public function testNt009CstInIbscbsTribIsShown(): void
+    {
+        $ibscbs = '<IBSCBS><indFinal>0</indFinal><cIndOp>100301</cIndOp>'
+            . '<valores><trib><CST>200</CST><cClassTrib>200032</cClassTrib></trib></valores></IBSCBS>';
+        $data = $this->generator()->parseXml($this->xml($ibscbs, '', '<finNFSe>0</finNFSe>', '<indDest>0</indDest>'))->getData();
+
+        self::assertSame('200', $data['ibscbs']['CST']);
+        self::assertSame('200032', $data['ibscbs']['cClassTrib']);
+        self::assertSame('0', $data['finNFSe']);
+        self::assertSame('0', $data['indDest']);
+    }
+
+    public function testNt009DestinatarioInInfDpsIsRead(): void
+    {
+        $dest = '<indDest>1</indDest><dest><CPF>00000000191</CPF><xNome>Tomador Teste</xNome></dest>';
+        $data = $this->generator()->parseXml($this->xml('', '', '<finNFSe>0</finNFSe>', $dest))->getData();
+
+        self::assertSame('1', $data['indDest']);
+        self::assertTrue($data['destinatarioPresent']);
+        self::assertTrue($data['destinatarioEhTomador']);
+    }
+
+    public function testNt009PdfIsGenerated(): void
+    {
+        $ibscbs = '<IBSCBS><indFinal>0</indFinal><cIndOp>100301</cIndOp>'
+            . '<valores><trib><CST>000</CST><cClassTrib>000001</cClassTrib></trib></valores></IBSCBS>';
+        $pdf = $this->generator()->parseXml($this->xml($ibscbs, '', '<finNFSe>0</finNFSe>', '<indDest>0</indDest>'))->generate();
+
+        self::assertSame(1, $pdf->getNumPages());
+    }
+
+    private const TOMADOR = 'O DESTINATÁRIO É O PRÓPRIO TOMADOR/ADQUIRENTE DA OPERAÇÃO';
+    private const NAO_IDENTIFICADO = 'DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e';
+
+    public function testNt009IndDestZeroInInfDpsWithoutIbscbsMeansTomador(): void
+    {
+        $g = $this->generator()->parseXml($this->xml('', '', '<finNFSe>0</finNFSe>', '<indDest>0</indDest>'));
+
+        self::assertFalse($g->getData()['ibscbsPresent']);
+        self::assertSame(self::TOMADOR, $this->call($g, 'destinatarioMensagem'));
+    }
+
+    public function testIndDestZeroInIbscbsMeansTomador(): void
+    {
+        $ibscbs = '<IBSCBS><finNFSe>0</finNFSe><indFinal>0</indFinal><cIndOp>100301</cIndOp><indDest>0</indDest></IBSCBS>';
+        $g = $this->generator()->parseXml($this->xml($ibscbs));
+
+        self::assertSame(self::TOMADOR, $this->call($g, 'destinatarioMensagem'));
+    }
+
+    public function testWithoutIndDestAnywhereDestinatarioIsNotIdentified(): void
+    {
+        $g = $this->generator()->parseXml($this->xml());
+
+        self::assertSame(self::NAO_IDENTIFICADO, $this->call($g, 'destinatarioMensagem'));
+    }
+
+    public function testDifferentDestinatarioShowsItsData(): void
+    {
+        $dest = '<indDest>1</indDest><dest><CPF>11144477735</CPF><xNome>Outra Pessoa</xNome></dest>';
+        $g = $this->generator()->parseXml($this->xml('', '', '<finNFSe>0</finNFSe>', $dest));
+
+        self::assertNull($this->call($g, 'destinatarioMensagem'));
+    }
 }
+

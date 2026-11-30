@@ -4,11 +4,13 @@ Como o OpenNfse usa a SDK oficial da NFS-e Nacional, no papel de **contribuinte 
 
 ## Versão
 
-- O módulo usa a release oficial `v1.24.0-beta` da SDK (`"nfse-nacional/nfse-php": "1.24.0-beta"` no `composer.json`), sem patches locais.
-- Em relação à `v1.23.0-beta`, essa release inclui:
-  - o `finNFSe` da NT 009 (PR #65), o suporte a certificado NSS (PR #60, não usado pelo módulo) e o `totTrib` com `pTotTribSN` igual a 0 (PR #62, que não muda a DPS do módulo, já que ela não usa `pTotTribSN`);
-  - as correções que o módulo aplicava por patch até a v0.1.26 (PRs #68 a #71): `vServMoeda` com duas casas decimais, como exige o tipo `TSDec15V2` do XSD; verificação TLS de cadeia e nome nos clients SEFIN, ADN e CNC, com o endpoint de produção de Catanduva acessado pelo nome do certificado e o IP fixado via `CURLOPT_RESOLVE`; connect timeout de 10s; e a ordem de `xDescServ` e `finNFSe` no leiaute da NT 009, conferida com o XSD da produção restrita;
-  - a troca das opções cURL dos clients pelas opções de requisição do Guzzle (PR #67).
+- O módulo usa a release oficial `v1.27.0-beta` da SDK (`"nfse-nacional/nfse-php": "1.27.0-beta"` no `composer.json`), sem patches locais.
+- Em relação à `v1.24.0-beta`, essa release inclui:
+  - os pacotes de esquemas da DPS lado a lado (`Nfse\Xml\SchemaDps`: `20260209`, `20261020` e `20261124`), com o pacote informado em `ContribuinteService::emitir($dps, $pacote)` e no `DpsXmlBuilder`. O módulo sempre informa o pacote (ver [LEVANTAMENTO_API_NACIONAL.md](LEVANTAMENTO_API_NACIONAL.md#leiaute-da-dps-nt-009)); sem ele, a SDK escolheria pela própria tabela de datas;
+  - o leiaute da NT 009 Release 2 (pacote `20261124`): `indDest` e `dest` em `infDPS`, `comExt` com `nFatura`/`vFatura`/`nDUIMP`/`nDUE`/`nContCambio`, `condominios` e `vAjusteBCIBSCBSComExt`;
+  - `CST` e `cClassTrib` do IBS/CBS lidos de `valores.trib.CST`/`valores.trib.cClassTrib` (não usados pelo módulo, que não envia o grupo `IBSCBS`);
+  - o `SefinEndpointResolver` sem endpoints municipais próprios (o de Catanduva saiu): todos os municípios usam a SEFIN Nacional.
+- As correções que o módulo aplicava por patch até a v0.1.26 (PRs #68 a #71) seguem na SDK: `vServMoeda`/`vFatura` com duas casas decimais, como exige o tipo `TSDec15V2` do XSD; verificação TLS de cadeia e nome nos clients SEFIN, ADN e CNC; connect timeout de 10s.
 - Para trocar de versão, altere o `composer.json`, rode `composer update nfse-nacional/nfse-php`, `composer test` e `composer run scope`.
 
 ## Rede, TLS e timeouts
@@ -74,7 +76,7 @@ new \Nfse\Http\NfseContext(
 
 | Adapter | Chamada na SDK | Retorno |
 |---|---|---|
-| `emitir($config, $dps)` | `contribuinte()->emitir($dps)` | `EmitirResult`: `idDps`, `chaveAcesso`, `nfseXml` |
+| `emitir($config, $dps, $pacote)` | `contribuinte()->emitir($dps, $pacote)` (pacote de esquemas do `DpsLayoutService`) | `EmitirResult`: `idDps`, `chaveAcesso`, `nfseXml` |
 | `consultarNfse($config, $chave)` | `contribuinte()->consultar($chave)` | `ConsultarNfseResult`: `found`, `nfseXml` |
 | `consultarDps($config, $idDps)` | `contribuinte()->consultarDps($idDps)` | `ConsultarDpsResult`: `found`, `chaveAcesso` |
 | `cancelarNfse($config, $evento)` | `contribuinte()->cancelar($evento)` | `CancelarResult`: `eventoXmlGZipB64` |
