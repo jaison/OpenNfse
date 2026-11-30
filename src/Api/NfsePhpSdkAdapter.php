@@ -8,17 +8,20 @@ use OpenNfse\Dto\CancelarResult;
 use OpenNfse\Dto\ConsultarDpsResult;
 use OpenNfse\Dto\ConsultarNfseResult;
 use OpenNfse\Dto\EmitirResult;
+use OpenNfse\Services\DpsLayoutService;
 
 final class NfsePhpSdkAdapter implements SdkAdapterInterface
 {
-    public function emitir(array $sdkConfig, object $dpsData): EmitirResult
+    public function emitir(array $sdkConfig, object $dpsData, ?string $schemaDps = null): EmitirResult
     {
         $this->assertSdkAvailable();
 
         try {
             $nfse = $this->makeSdk($sdkConfig);
             $service = $nfse->contribuinte();
-            $nfseData = $service->emitir($dpsData);
+            // Pacote sempre explícito: a virada do leiaute segue o DpsLayoutService.
+            $schemaDps = $schemaDps ?? DpsLayoutService::schemaForDps($dpsData);
+            $nfseData = $service->emitir($dpsData, $schemaDps);
 
             $chave = null;
             if (property_exists($nfseData, 'infNfse') && $nfseData->infNfse && property_exists($nfseData->infNfse, 'chaveAcesso')) {

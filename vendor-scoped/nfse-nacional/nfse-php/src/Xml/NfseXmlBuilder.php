@@ -15,9 +15,9 @@ class NfseXmlBuilder
 {
     private DOMDocument $dom;
     private \Nfse\Xml\DpsXmlBuilder $dpsBuilder;
-    public function __construct()
+    public function __construct(?string $schema = null)
     {
-        $this->dpsBuilder = new \Nfse\Xml\DpsXmlBuilder();
+        $this->dpsBuilder = new \Nfse\Xml\DpsXmlBuilder($schema);
     }
     public function build(NfseData $nfse): string
     {

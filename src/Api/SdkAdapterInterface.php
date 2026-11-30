@@ -11,7 +11,11 @@ use OpenNfse\Dto\ConsultarNfseResult;
 
 interface SdkAdapterInterface
 {
-    public function emitir(array $sdkConfig, object $dpsData): EmitirResult;
+    /**
+     * $schemaDps é o pacote de esquemas da DPS (ver DpsLayoutService). Sem ele,
+     * o pacote é deduzido da própria DPS, nunca da tabela de datas da SDK.
+     */
+    public function emitir(array $sdkConfig, object $dpsData, ?string $schemaDps = null): EmitirResult;
 
     public function consultarNfse(array $sdkConfig, string $chaveAcesso): ConsultarNfseResult;
 

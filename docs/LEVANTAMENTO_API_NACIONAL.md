@@ -73,7 +73,7 @@ A API tem códigos próprios (mensagens e códigos `E...`). O módulo resume o e
 
 ## Leiaute da DPS (NT 009)
 
-A NT 009 mudou o leiaute da DPS. O `DpsLayoutService` decide qual leiaute usar a partir da configuração **Leiaute da DPS** (`mod_opennfse_config.dps_leiaute`):
+A NT 009 mudou o leiaute da DPS. O `DpsLayoutService` decide qual leiaute usar a partir da configuração **Leiaute da DPS** (`mod_opennfse_config.dps_leiaute`) e, com ele, o pacote de esquemas (XSD) da SDK:
 
 | Modo (`dps_leiaute`) | Leiaute enviado |
 |---|---|
@@ -83,19 +83,22 @@ A NT 009 mudou o leiaute da DPS. O `DpsLayoutService` decide qual leiaute usar a
 
 Diferenças entre os leiautes:
 
-| | Pré-NT 009 | NT 009 |
+| | Pré-NT 009 | NT 009 (Release 2) |
 |---|---|---|
+| Pacote de esquemas da SDK | `20260209` | `20261124` |
 | Atributo `versao` da DPS | `1.00` | `1.01` |
 | `infDPS/finNFSe` | não enviado | `0` (NFS-e regular), depois de `tpEmit` |
+| `infDPS/indDest` | não enviado | `0` (destinatário é o tomador), depois de `toma`; sem grupo `dest` |
 | Posição de `cServ/xDescServ` | antes de `cNBS` | depois de `cNBS` (e de `cIntContrib`, quando houver) |
+| Valor na moeda do tomador no exterior | `comExt/vServMoeda` | `comExt/vFatura` |
 
-A SDK usa a presença de `finNFSe` para escolher a posição de `xDescServ`. A tela de configuração mostra o leiaute ativo no momento. Forçar um dos leiautes só é necessário se a SEFIN rejeitar a DPS com E1235 por leiaute.
+A escolha é feita uma vez, no `DpsBuilderService`, com o mesmo instante que gera o `dhEmi`. A DPS montada carrega o resultado (`finNFSe` e `indDest` só existem no leiaute da NT 009), e o `DpsLayoutService::schemaForDps()` lê o pacote dela para gerar o XML do log e para o envio. O adapter passa o pacote à SDK de forma explícita (`ContribuinteService::emitir($dps, $pacote)`), então a data de virada do módulo prevalece sobre a tabela de datas interna da SDK. A tela de configuração mostra o leiaute e o pacote ativos no momento. Forçar um dos leiautes só é necessário se a SEFIN rejeitar a DPS com E1235 por leiaute.
 
 ## Campos da DPS preenchidos pelo módulo
 
 Visão prática do `DpsBuilderService` atual. O leiaute oficial está nos schemas da SDK.
 
-- **Identificação**: `tpAmb`, `dhEmi`, `verAplic`, `serie`, `nDPS`, `dCompet` (data da emissão), `tpEmit = 1` (prestador), `finNFSe = 0` (só no leiaute da NT 009) e `cLocEmi`.
+- **Identificação**: `tpAmb`, `dhEmi`, `verAplic`, `serie`, `nDPS`, `dCompet` (data da emissão), `tpEmit = 1` (prestador), `finNFSe = 0` (só no leiaute da NT 009) e `cLocEmi`. No leiaute da NT 009, `indDest = 0` depois do tomador.
 - **Prestador** (`prest`): `CNPJ`, `IM` (quando configurado para informar), `fone` e `email` (quando preenchidos) e `regTrib` (`opSimpNac`, `regApTribSN`, `regEspTrib`). Como `tpEmit = 1`, nome e endereço do prestador não são enviados.
 - **Tomador** (`toma`):
   - Brasil: `CPF` ou `CNPJ` (custom field), `xNome`, `email` e, quando há CEP, `end/endNac` (`cMun` resolvido pelo catálogo IBGE ou pelo padrão configurado) com `xLgr`, `nro`, `xCpl` e `xBairro`;

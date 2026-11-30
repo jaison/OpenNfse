@@ -5,11 +5,16 @@ declare(strict_types=1);
 namespace OpenNfse\Services;
 
 /**
- * Decide qual leiaute da DPS enviar: o anterior à NT 009 ou o da NT 009
- * (finNFSe em infDPS e xDescServ depois de cNBS).
+ * Decide qual leiaute da DPS enviar e, com ele, o pacote de esquemas (XSD)
+ * que a SDK usa para montar o XML. É o único lugar que faz essa escolha.
  *
- * A NT 009 vale em homologação (produção restrita) desde 20/10/2026 e em
- * produção a partir de NT009_PRODUCAO_INICIO.
+ * - Pré-NT 009: pacote 20260209, o vigente em produção até 06/12/2026.
+ * - NT 009 (Release 2): pacote 20261124. finNFSe e indDest em infDPS,
+ *   xDescServ depois de cNBS. Vale em homologação (produção restrita) desde
+ *   24/11/2026 e em produção a partir de NT009_PRODUCAO_INICIO.
+ *
+ * O pacote é sempre passado à SDK de forma explícita, para que a data de
+ * virada daqui prevaleça sobre a tabela interna da biblioteca.
  */
 final class DpsLayoutService
 {
@@ -29,6 +34,18 @@ final class DpsLayoutService
     /** finNFSe = 0: NFS-e regular (único valor do TSRTCFinNFSe). */
     public const FIN_NFSE_REGULAR = '0';
 
+    /** indDest = 0: o destinatário é o próprio tomador. */
+    public const IND_DEST_TOMADOR = 0;
+
+    /** Pacotes de esquemas da DPS conhecidos pela SDK (Nfse\Xml\SchemaDps). */
+    public const SCHEMA_PRE_NT009 = '20260209';
+    public const SCHEMA_NT009 = '20261124';
+
+    private const SCHEMA_DPS = [
+        self::LAYOUT_PRE_NT009 => self::SCHEMA_PRE_NT009,
+        self::LAYOUT_NT009 => self::SCHEMA_NT009,
+    ];
+
     /**
      * versao da DPS por leiaute. O anterior à NT 009 mantém 1.00, que é o
      * que a produção aceita hoje. A NT 009 só existe no pacote 1.01.
@@ -43,8 +60,8 @@ final class DpsLayoutService
     {
         return [
             self::MODE_AUTO => 'Automático (NT 009 em homologação; em produção a partir de 07/12/2026)',
-            self::MODE_PRE_NT009 => 'Pré-NT 009 (força o leiaute anterior)',
-            self::MODE_NT009 => 'NT 009 (força o leiaute novo)',
+            self::MODE_PRE_NT009 => 'Pré-NT 009 (força o leiaute anterior, pacote ' . self::SCHEMA_PRE_NT009 . ')',
+            self::MODE_NT009 => 'NT 009 (força o leiaute novo, pacote ' . self::SCHEMA_NT009 . ')',
         ];
     }
 
@@ -102,13 +119,50 @@ final class DpsLayoutService
     }
 
     /**
+     * Pacote de esquemas da SDK para o leiaute.
+     */
+    public static function schemaPackage(string $layout): string
+    {
+        return self::SCHEMA_DPS[$layout] ?? self::SCHEMA_DPS[self::LAYOUT_PRE_NT009];
+    }
+
+    /**
+     * Leiaute de uma DPS já montada pelo DpsBuilderService. Só o leiaute da
+     * NT 009 preenche finNFSe e indDest em infDPS, então a própria DPS diz
+     * qual pacote usar e a decisão não precisa ser refeita (nem depender do
+     * relógio) na hora de gerar o XML ou de enviar.
+     */
+    public static function layoutFromDps(object $dps): string
+    {
+        $infDps = property_exists($dps, 'infDps') ? $dps->infDps : null;
+        if (!is_object($infDps)) {
+            return self::LAYOUT_PRE_NT009;
+        }
+
+        $finNfse = property_exists($infDps, 'finalidadeNfse') ? $infDps->finalidadeNfse : null;
+        $indDest = property_exists($infDps, 'indicadorDestinatario') ? $infDps->indicadorDestinatario : null;
+
+        return ($finNfse !== null && $finNfse !== '') || $indDest !== null
+            ? self::LAYOUT_NT009
+            : self::LAYOUT_PRE_NT009;
+    }
+
+    /**
+     * Pacote de esquemas de uma DPS já montada (ver layoutFromDps).
+     */
+    public static function schemaForDps(object $dps): string
+    {
+        return self::schemaPackage(self::layoutFromDps($dps));
+    }
+
+    /**
      * Texto curto para a tela de configuração.
      */
     public function describe(array $config, ?\DateTimeInterface $now = null): string
     {
         $mode = self::normalizeMode((string) ($config['dps_leiaute'] ?? self::MODE_AUTO));
         $layout = $this->effectiveLayout($config, $now);
-        $label = self::layoutLabel($layout);
+        $label = self::layoutLabel($layout) . ' (pacote ' . self::schemaPackage($layout) . ')';
 
         if ($mode !== self::MODE_AUTO) {
             return $label . ' (forçado na configuração)';
@@ -151,13 +205,14 @@ final class DpsLayoutService
     }
 
     /**
-     * Erro de ESTRUTURA do schema causado pelo leiaute: elemento cLocEmi ou
-     * finNFSe fora do lugar, ou lista de esperados que pede finNFSe. Erros de
-     * VALOR (ex.: cLocEmi com código IBGE inválido) ficam de fora.
+     * Erro de ESTRUTURA do schema causado pelo leiaute: elemento cLocEmi,
+     * finNFSe ou indDest fora do lugar, ou lista de esperados que pede finNFSe
+     * ou indDest. Erros de VALOR (ex.: cLocEmi com código IBGE inválido) ficam
+     * de fora.
      */
     private static function isLayoutStructureError(string $errorMessage): bool
     {
-        $elemento = "'(?:[^']*:)?(?:cLocEmi|finNFSe)'";
+        $elemento = "'(?:[^']*:)?(?:cLocEmi|finNFSe|indDest)'";
         if (preg_match('/has invalid child element ' . $elemento . '/i', $errorMessage) === 1) {
             return true;
         }
@@ -166,6 +221,6 @@ final class DpsLayoutService
         }
 
         return stripos($errorMessage, 'has invalid child element') !== false
-            && preg_match('/expected:?[^.]*finNFSe/i', $errorMessage) === 1;
+            && preg_match('/expected:?[^.]*(?:finNFSe|indDest)/i', $errorMessage) === 1;
     }
 }

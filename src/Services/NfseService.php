@@ -272,14 +272,16 @@ final class NfseService
             'prestador_informar_im' => $config['prestador_informar_im'] ?? null,
             'inscricao_municipal' => $config['inscricao_municipal'] ?? null,
         ];
+        // Mesmo pacote de esquemas no XML do log e no envio.
+        $schemaDps = DpsLayoutService::schemaForDps($dps);
         if (class_exists(\Nfse\Xml\DpsXmlBuilder::class) && $dps instanceof \Nfse\Dto\Nfse\DpsData) {
-            $requestPayload['_dpsXml'] = (new \Nfse\Xml\DpsXmlBuilder())->build($dps);
+            $requestPayload['_dpsXml'] = (new \Nfse\Xml\DpsXmlBuilder($schemaDps))->build($dps);
         }
         $logRepo->insert($notaId, 'EMISSAO_REQUEST', json_encode($requestPayload, JSON_UNESCAPED_UNICODE), null, $correlationId);
 
         $sdkConfig = $this->buildSdkConfig($config);
         $adapter = new NfsePhpSdkAdapter();
-        $result = $adapter->emitir($sdkConfig, $dps);
+        $result = $adapter->emitir($sdkConfig, $dps, $schemaDps);
 
         if (!$result->success) {
             $errorClassifier = new QueueErrorClassifierService();
@@ -288,9 +290,7 @@ final class NfseService
                 ? 'PROCESSANDO'
                 : ($result->errorType === 'tech' ? 'ERRO' : 'REJEITADA');
             $erroApi = $result->errorMessage;
-            $layoutEnviado = ($dps->infDps->finalidadeNfse ?? null) !== null
-                ? DpsLayoutService::LAYOUT_NT009
-                : DpsLayoutService::LAYOUT_PRE_NT009;
+            $layoutEnviado = DpsLayoutService::layoutFromDps($dps);
             $layoutHint = DpsLayoutService::layoutRejectionHint(
                 (string) ($erroApi ?? $result->rawResponse ?? ''),
                 $layoutEnviado

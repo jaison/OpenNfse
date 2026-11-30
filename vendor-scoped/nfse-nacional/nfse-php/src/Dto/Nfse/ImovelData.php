@@ -3,22 +3,26 @@
 namespace Nfse\Dto\Nfse;
 
 use Nfse\Dto\Dto;
+use Nfse\Support\DTO\ArrayCaster;
+use Spatie\DataTransferObject\Attributes\CastWith;
 use Spatie\DataTransferObject\Attributes\MapFrom;
 class ImovelData extends Dto
 {
     /**
-     * Inscrição imobiliária fiscal fornecida pela Prefeitura Municipal.
+     * Código do município do imóvel (tabela do IBGE).
      */
-    #[MapFrom('inscImobFisc')]
-    public ?string $inscricaoImobiliariaFiscal = null;
+    #[MapFrom('cMun')]
+    public ?string $codigoMunicipio = null;
     /**
-     * Código do Cadastro Imobiliário Brasileiro (CIB).
+     * Locação, cessão onerosa ou arrendamento.
      */
-    #[MapFrom('cCIB')]
-    public ?string $codigoCib = null;
+    #[MapFrom('gLocacao')]
+    public ?\Nfse\Dto\Nfse\LocacaoData $locacao = null;
     /**
-     * Endereço do imóvel.
+     * Unidades imobiliárias objeto da operação.
+     *
+     * @var UnidadeImovelData[]|null
      */
-    #[MapFrom('end')]
-    public ?\Nfse\Dto\Nfse\EnderecoData $endereco = null;
+    #[MapFrom('gUnidImob'), CastWith(ArrayCaster::class, itemType: \Nfse\Dto\Nfse\UnidadeImovelData::class)]
+    public ?array $unidadesImovel = null;
 }

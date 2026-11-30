@@ -24,6 +24,11 @@ class AtividadeEventoData extends Dto
     #[MapFrom('dtFim')]
     public ?string $dataFim = null;
     /**
+     * Município do evento. Schema 20261124.
+     */
+    #[MapFrom('cMun')]
+    public ?string $codigoMunicipio = null;
+    /**
      * Identificador da atividade ou evento.
      */
     #[MapFrom('idAtvEvt')]
