@@ -1,12 +1,12 @@
 {
   "module": "OpenNfse",
-  "latest_version": "1.0.11",
-  "release_date": "2026-11-29",
-  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.11",
-  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.11",
-  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.11/OpenNfse-1.0.11.zip",
-  "package_sha256": "7b122e7e1a8de82d1285b3fe972b9d0ff481dd52c863d45175e2bd8d8582b4f1",
+  "latest_version": "1.0.12",
+  "release_date": "2026-11-30",
+  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.12",
+  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.12",
+  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.12/OpenNfse-1.0.12.zip",
+  "package_sha256": "f7d9cd874f880891f3648987d862eba8514dfa26445801f45a388f3409f44a22",
   "minimum_whmcs": "8.13.0",
   "minimum_php": "8.1",
-  "message": "Na fila, o Reprocessar volta para a própria lista e mostra o resultado no topo. Na fatura, enquanto a emissão ou a reemissão está na fila, o painel mostra NA FILA, ENVIANDO ou AGUARDANDO A SEFIN, em vez do status da tentativa anterior. Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.11.zip do release."
+  "message": "O e-mail da NFS-e passa a usar o modelo nativo do WHMCS, com cabeçalho, rodapé e logomarca globais, registro no histórico do cliente e o XML e o PDF anexados. O modelo \"OpenNfse - Envio de NFS-e\" não é mais sobrescrito e pode ser personalizado. Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.12.zip do release."
 }
