@@ -252,6 +252,11 @@ Botão **Emitir NFS-e** na fatura (`InvoiceHook` → action `emit` → `NotasCon
 0. Obtém o lock da fatura (espera até 5 s; sem ele, aborta com "emissão desta fatura já em andamento", log `EMISSAO_LOCK_BUSY`) e, com o lock, relê a nota: bloqueia se ela já está `EMITIDA`, se há outra DPS em `PROCESSANDO` ou, no reenvio da mesma DPS, se o `id_dps` mudou (log `EMISSAO_BLOCKED_STATUS`). O lock é liberado no fim da emissão.
 1. Revalida a elegibilidade (`EmissionEligibilityService`) e roda a validação preventiva (`EmissionPreValidationService`): regime especial de tributação (`7`, `8` e `10` bloqueiam a emissão com mensagem própria), certificado, CNPJ, código IBGE, série, código de serviço, IM, regime do Simples, total e itens da fatura, nome, e-mail, país e documento do tomador, e endereço do tomador no exterior. Os erros são reunidos numa mensagem única. A fatura de valor zero sem crédito aplicado é descartada antes, na elegibilidade: na emissão direta (fila desligada) grava `EMISSAO_SKIP_ZERO_VALUE`, e na fila o item vai para `DONE` com `QUEUE_SKIP_ZERO_VALUE`, em vez de cair como `ERRO` na validação preventiva.
 2. Lê o CPF/CNPJ do tomador brasileiro no custom field configurado e, com a origem do bairro em "Campo personalizado", o bairro no custom field escolhido (`TomadorBairroService`). O mapeamento do endereço do tomador está em [MAPEAMENTO_DADOS_WHMCS.md](MAPEAMENTO_DADOS_WHMCS.md).
+2a. Confere a DPS anterior (`PreviousDpsCheck`) antes de gerar uma DPS nova, quando a nota já tem `id_dps` e o resultado dela é incerto: status `ERRO`, `PROCESSANDO` ou vazio, e `REJEITADA` só quando o motivo não prova a recusa da SEFIN (E999/HTTP 500, E0014, indisponibilidade ou motivo vazio). Não vale para `EMITIDA`, `CANCELADA`, rejeição de negócio da SEFIN nem para o reenvio da mesma DPS. A DPS anterior é consultada na SEFIN (as duas formas do ID) e comparada, como no E0014, com a DPS remontada com os dados atuais (mesmo ID, tomador e valor):
+   - **NFS-e encontrada e conferida**: é registrada na fatura como na emissão (origem `dps_anterior` no histórico fiscal, log `DPS_ANTERIOR_ENCONTRADA` com `idDps` e chave) e nenhuma DPS nova é enviada.
+   - **DPS não encontrada** (404/E2404): segue para a DPS nova (log `DPS_ANTERIOR_CONSULTA`).
+   - **Consulta inconclusiva** (rede, 5xx, erro desconhecido ou NFS-e sem XML): a DPS nova não é enviada, o `erro_api` recebe "Não foi possível confirmar na SEFIN se a DPS anterior desta fatura (...) gerou NFS-e..." e a fila tenta de novo.
+   - **NFS-e encontrada que não confere** (outro tomador ou valor): a DPS nova não é enviada e o `erro_api` pede conferência no Emissor Nacional, como no E0014.
 3. Obtém o número da DPS em `mod_opennfse_sequences` (transação com `lockForUpdate`, por ambiente, CNPJ e série). No reenvio da mesma DPS, o número é extraído do `id_dps` existente.
 4. Monta a DPS (`DpsBuilderService`) no leiaute ativo, com o valor e os itens da descrição vindos do `NfseValueResolver` (ver [Mass Pay](#mass-pay)) (`DpsLayoutService`) e grava a nota como `PROCESSANDO` com `id_dps`, limpando chave, XML e erro anteriores.
 5. Registra o log `EMISSAO_REQUEST` e envia pela SDK (`NfsePhpSdkAdapter::emitir()`).
@@ -268,7 +273,7 @@ Botão **Reemitir NFS-e** (`NotasController::reemitir()`), disponível quando a 
 - Bloqueia se a fatura já tem item ativo na fila ou se o gateway está desabilitado.
 - Com a fila ligada, enfileira (`QUEUE_REEMITIR_ADMIN`). Sem fila, chama `emitir()` na hora.
 - Quando a fatura já tem item ativo, inclusive se outro pedido o criou no instante do enfileiramento, a reemissão não é registrada: grava o log `ADMIN_REEMITIR_BLOCKED` com motivo `active_queue` e mostra ao admin o aviso de item já ativo na fila.
-- A reemissão gera uma DPS nova, com o próximo número da sequência.
+- A reemissão gera uma DPS nova, com o próximo número da sequência, depois de conferir a DPS anterior quando o resultado dela é incerto (passo 2a de [`NfseService::emitir()`](#nfseserviceemitir)).
 - O pedido fica no log (`ADMIN_REEMITIR_ENQUEUE` ou `ADMIN_REEMITIR_DIRECT`, com a origem), não nas observações da fatura.
 
 ### Emissão automática na geração da fatura

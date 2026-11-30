@@ -242,6 +242,23 @@ final class NfseService
         }
         $client = (new TomadorBairroService())->withCustomFieldBairro($config, $client, $customerRepo);
 
+        // DPS anterior com resultado incerto: confere na SEFIN antes de gastar um número novo.
+        if (!$this->previousDpsAllowsNewEmission(
+            $invoiceId,
+            $userId,
+            $config,
+            $invoice,
+            $items,
+            $client,
+            $tomadorCpfCnpj,
+            $notaRepo->findByInvoiceId($invoiceId),
+            $reuseIdDps,
+            $logRepo,
+            $correlationId
+        )) {
+            return;
+        }
+
         if ($reuseIdDps !== '') {
             $numeroDps = $this->extractDpsSequenceNumber($reuseIdDps);
             if ($numeroDps === null) {
@@ -343,6 +360,68 @@ final class NfseService
     }
 
     /**
+     * Ver PreviousDpsCheck. Retorna false quando a NFS-e da DPS anterior foi registrada e
+     * nenhuma DPS nova deve ser enviada.
+     */
+    private function previousDpsAllowsNewEmission(
+        int $invoiceId,
+        int $userId,
+        array $config,
+        array $invoice,
+        array $items,
+        array $client,
+        string $tomadorCpfCnpj,
+        ?array $nota,
+        string $reuseIdDps,
+        LogRepository $logRepo,
+        string $correlationId
+    ): bool {
+        if (!PreviousDpsCheck::needsCheck($nota, $reuseIdDps)) {
+            return true;
+        }
+
+        $idAnterior = trim((string) $nota['id_dps']);
+        $numeroAnterior = $this->extractDpsSequenceNumber($idAnterior);
+        if ($numeroAnterior === null || preg_match('/^(?:DPS)?\d{42}$/', $idAnterior) !== 1) {
+            // ID fora do padrão não pode existir na SEFIN.
+            return true;
+        }
+
+        // A DPS anterior remontada com os dados atuais, só para conferir tomador e valor.
+        $dpsAnterior = (new DpsBuilderService())->build($config, $invoice, $items, $client, $tomadorCpfCnpj, $numeroAnterior, $idAnterior);
+        $dpsXml = (new \Nfse\Xml\DpsXmlBuilder(DpsLayoutService::schemaForDps($dpsAnterior)))->build($dpsAnterior);
+
+        $notaId = isset($nota['id']) ? (int) $nota['id'] : null;
+        $notaRepo = new NotaRepository();
+
+        return PreviousDpsCheck::resolve(
+            new NfsePhpSdkAdapter(),
+            $this->buildSdkConfig($config),
+            $idAnterior,
+            $dpsXml,
+            function (string $chave, string $nfseXml) use ($invoiceId, $userId, $config, $notaId, $idAnterior, $logRepo, $correlationId): void {
+                $this->registrarEmissao($invoiceId, $userId, $config, $notaId, $idAnterior, $chave, $nfseXml, $logRepo, $correlationId, PreviousDpsCheck::ORIGEM);
+            },
+            static function (string $tipo, array $request, array $response) use ($logRepo, $notaId, $correlationId): void {
+                $logRepo->insert(
+                    $notaId,
+                    $tipo,
+                    json_encode($request, JSON_UNESCAPED_UNICODE),
+                    json_encode($response, JSON_UNESCAPED_UNICODE),
+                    $correlationId
+                );
+            },
+            static function (string $mensagem) use ($notaRepo, $invoiceId, $userId): void {
+                $notaRepo->upsert([
+                    'invoiceid' => $invoiceId,
+                    'userid' => $userId,
+                    'erro_api' => $mensagem,
+                ]);
+            }
+        );
+    }
+
+    /**
      * E0014: procura a NFS-e já autorizada para esta DPS e confere se é desta fatura.
      *
      * @return array{chave: string, nfseXml: string}|array{reason: string}
@@ -424,28 +503,10 @@ final class NfseService
      */
     private function findDuplicateDpsNfse(NfsePhpSdkAdapter $adapter, array $sdkConfig, string $idDps, ?string $dpsXml): array
     {
-        if ($dpsXml === null || trim($dpsXml) === '') {
-            return ['reason' => 'não foi possível montar o XML da DPS para comparar'];
-        }
+        $outcome = DuplicateDpsRecovery::lookup($adapter, $sdkConfig, $idDps, $dpsXml);
+        unset($outcome['dps']);
 
-        $dpsResp = $adapter->consultarDps($sdkConfig, $idDps);
-        $chave = trim((string) ($dpsResp->chaveAcesso ?? ''));
-        if (!$dpsResp->found || $chave === '') {
-            return ['reason' => 'a consulta da DPS na SEFIN não retornou a chave de acesso' . ($dpsResp->errorMessage ? ' (' . $dpsResp->errorMessage . ')' : '')];
-        }
-
-        $nfseResp = $adapter->consultarNfse($sdkConfig, $chave);
-        $nfseXml = (string) ($nfseResp->nfseXml ?? '');
-        if (!$nfseResp->found || trim($nfseXml) === '') {
-            return ['reason' => 'a consulta da NFS-e na SEFIN não retornou o XML' . ($nfseResp->errorMessage ? ' (' . $nfseResp->errorMessage . ')' : '')];
-        }
-
-        $mismatch = DuplicateDpsRecovery::mismatchReason($nfseXml, $idDps, $dpsXml);
-        if ($mismatch !== null) {
-            return ['reason' => $mismatch];
-        }
-
-        return ['chave' => $chave, 'nfseXml' => $nfseXml];
+        return $outcome;
     }
 
     /**
