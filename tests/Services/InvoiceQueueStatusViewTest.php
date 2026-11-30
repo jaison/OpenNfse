@@ -47,5 +47,8 @@ final class InvoiceQueueStatusViewTest extends TestCase
 
         Capsule::$rows['mod_opennfse_queue'] = [(object) ['id' => 3, 'invoiceid' => 7, 'status' => 'PENDING']];
         $this->assertSame('PENDING', (new QueueRepository())->activeStatus(7));
+
+        Capsule::$rows['mod_opennfse_queue'] = [(object) ['id' => 3, 'invoiceid' => 7, 'status' => 'ERROR']];
+        $this->assertNull((new QueueRepository())->activeStatus(7));
     }
 }

@@ -118,6 +118,15 @@ final class ManualQueueResolveServiceTest extends TestCase
         $this->assertStringContainsString('name="invoiceid" value="7"', $with);
         $this->assertStringContainsString('Marcar como resolvido', $with);
         $this->assertStringContainsString(ManualQueueResolveService::CONFIRM_MESSAGE, $with);
+
+        // Com nova tentativa ativa na fila, não há falha a marcar como resolvida.
+        Capsule::$rows['mod_opennfse_queue'] = [
+            (object) ['id' => 11, 'invoiceid' => 7, 'status' => 'PENDING', 'correlation_id' => 'c2'],
+        ];
+        $queued = $hook->renderControls(['filename' => 'invoices.php', 'invoiceid' => 7]);
+        $this->assertStringNotContainsString('filaResolveInvoice', $queued);
+        $this->assertStringContainsString('NA FILA', $queued);
+
         $this->assertSame(
             'O erro sai da lista de pendências. Nenhuma NFS-e é emitida ou cancelada.',
             ManualQueueResolveService::CONFIRM_MESSAGE

@@ -219,7 +219,8 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
                 '<button type="submit" class="btn btn-success" style="' . $primaryButtonStyle . '">Consultar Status</button>'
             ));
         }
-        if ($errorItems !== [] || ClosedInvoiceQueuePolicy::isUnresolvedFailure($nota)) {
+        // Com nova tentativa na fila, não há falha a marcar como resolvida.
+        if (!$queueActive && ($errorItems !== [] || ClosedInvoiceQueuePolicy::isUnresolvedFailure($nota))) {
             $primaryActions .= $wrapAction(ActionFormRenderer::render(
                 $base . '&action=filaResolveInvoice',
                 $actionFormStyle,
@@ -249,7 +250,7 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
             $html .= '<div class="nfse-mt-10">';
             // Com nova tentativa na fila, o resultado anterior fica recolhido para não parecer o atual.
             if ($queuedView !== null && $statusAtual !== '') {
-                $html .= '<details><summary>Ver tentativa anterior (' . htmlspecialchars($statusAtual, ENT_QUOTES, 'UTF-8') . ')</summary>';
+                $html .= '<details class="nfse-previous-attempt"><summary>Ver tentativa anterior (' . htmlspecialchars($statusAtual, ENT_QUOTES, 'UTF-8') . ')</summary>';
             }
             $emitidaEmRaw = trim((string) ($nota['emitida_em'] ?? ''));
             $emitidaEmFmt = '-';

@@ -55,7 +55,7 @@ final class QueueRepository
 
         $status = (string) (is_array($row) ? ($row['status'] ?? '') : ($row->status ?? ''));
 
-        return $status !== '' ? $status : null;
+        return in_array($status, ['PENDING', 'RUNNING', 'WAIT_STATUS'], true) ? $status : null;
     }
 
     /**
