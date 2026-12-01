@@ -73,8 +73,12 @@ final class QueueErrorClassifierService
             return false;
         }
 
+        // 503 só como número isolado: IDs de DPS e CNPJs no corpo da resposta podem conter "503".
+        if (preg_match('/(?<!\d)503(?!\d)/', $message) === 1) {
+            return true;
+        }
+
         $transientPatterns = [
-            '503',
             'service unavailable',
             'the service is unavailable',
             'timeout',

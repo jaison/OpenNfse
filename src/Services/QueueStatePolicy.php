@@ -23,10 +23,6 @@ final class QueueStatePolicy
     public const MAX_RUNNING_RECOVERIES = 3;
 
     /**
-     * Momento em que o item entrou em RUNNING. O claim grava ultima_tentativa;
-     * updated_at e created_at são apenas fallback para linhas antigas.
-     */
-    /**
      * Espera antes de cada nova tentativa automática depois de uma rejeição temporária da SEFIN
      * (QueueErrorClassifierService::TEMPORARY_SEFIN_REJECTION_CODES): 5, 10, 20 e 30 minutos.
      * São até 4 novas tentativas (5 envios), cobrindo pouco mais de 1 hora, dentro de MAX_TENTATIVAS.
@@ -64,6 +60,10 @@ final class QueueStatePolicy
         return $ts === false || $ts <= $now;
     }
 
+    /**
+     * Momento em que o item entrou em RUNNING. O claim grava ultima_tentativa;
+     * updated_at e created_at são apenas fallback para linhas antigas.
+     */
     public static function runningSince(array $row): ?string
     {
         foreach (['ultima_tentativa', 'updated_at', 'created_at'] as $field) {
