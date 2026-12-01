@@ -75,8 +75,11 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
         }
 
         $queueStatus = null;
+        $queueNextCheckAt = null;
         try {
-            $queueStatus = (new QueueRepository())->activeStatus($invoiceId);
+            $activeQueueItem = (new QueueRepository())->activeItem($invoiceId);
+            $queueStatus = $activeQueueItem !== null ? (string) $activeQueueItem['status'] : null;
+            $queueNextCheckAt = $activeQueueItem !== null ? ($activeQueueItem['next_check_at'] ?? null) : null;
         } catch (\Throwable $e) {
             $queueStatus = null;
         }
@@ -239,7 +242,7 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
         }
         $html .= '</div>';
 
-        $queuedView = InvoiceQueueStatusView::forQueue($queueStatus, $statusAtual);
+        $queuedView = InvoiceQueueStatusView::forQueue($queueStatus, $statusAtual, $queueNextCheckAt !== null ? (string) $queueNextCheckAt : null);
         if ($queuedView !== null) {
             $html .= '<div class="nfse-mt-10"><div><strong>NFS-e:</strong> <strong class="nfse-status-queued">'
                 . htmlspecialchars($queuedView['label'], ENT_QUOTES, 'UTF-8') . '</strong> <span>('

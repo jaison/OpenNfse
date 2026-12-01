@@ -8,6 +8,63 @@ use OpenNfse\Exceptions\NfseValidationException;
 
 final class QueueErrorClassifierService
 {
+    /**
+     * Rejeições da SEFIN que vêm de falha momentânea da consulta dela, e não da DPS.
+     * E0160: "situação no Simples Nacional informada não está de acordo com o cadastro",
+     * recebido com configuração e cadastro corretos enquanto a consulta ao Simples falhava.
+     */
+    public const TEMPORARY_SEFIN_REJECTION_CODES = ['E0160'];
+
+    /**
+     * Rejeição da SEFIN que a fila pode tentar de novo sozinha: todos os códigos da resposta
+     * estão em TEMPORARY_SEFIN_REJECTION_CODES. Uma rejeição com outro código junto continua final.
+     */
+    public function isTemporarySefinRejection(?string $erroApi): bool
+    {
+        return $this->temporarySefinRejectionCode($erroApi) !== null;
+    }
+
+    /** O código temporário da rejeição (ex.: "E0160"), ou null se a rejeição não for temporária. */
+    public function temporarySefinRejectionCode(?string $erroApi): ?string
+    {
+        $codes = self::sefinErrorCodes((string) $erroApi);
+        if ($codes === []) {
+            return null;
+        }
+
+        foreach ($codes as $code) {
+            if (!in_array($code, self::TEMPORARY_SEFIN_REJECTION_CODES, true)) {
+                return null;
+            }
+        }
+
+        return $codes[0];
+    }
+
+    /**
+     * Códigos de erro da resposta da SEFIN guardada no erro_api ("Codigo":"E0160" no JSON
+     * de erros). Sem o par "Codigo" no texto, usa os códigos soltos (E seguido de dígitos).
+     *
+     * @return list<string>
+     */
+    public static function sefinErrorCodes(string $erroApi): array
+    {
+        if (trim($erroApi) === '') {
+            return [];
+        }
+
+        if (preg_match_all('/"codigo"\s*:\s*"\s*([A-Za-z]\d+)\s*"/i', $erroApi, $m) < 1) {
+            preg_match_all('/\b(E\d{3,})\b/', $erroApi, $m);
+        }
+
+        $codes = [];
+        foreach ($m[1] ?? [] as $code) {
+            $codes[] = strtoupper($code);
+        }
+
+        return array_values(array_unique($codes));
+    }
+
     public function isTransientApiOutage($error): bool
     {
         $message = $error instanceof \Throwable ? $error->getMessage() : (string) $error;

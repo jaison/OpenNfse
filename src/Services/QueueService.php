@@ -329,6 +329,10 @@ if (empty($config)) {
                     $queueRepo->markWaitStatus($id, $waitIntervalSeconds, $nota ? (string) ($nota['erro_api'] ?? '') : null);
                     $logRepo->insert(null, 'QUEUE_WAIT_STATUS', json_encode(['queue_id' => $id, 'invoiceid' => $invoiceId], JSON_UNESCAPED_UNICODE), null, $correlationId);
                     $mustWaitBeforeNextEmission = true;
+                } elseif ($this->scheduleTemporaryRejectionRetry($queueRepo, $logRepo, $errorClassifier, $nota, $id, $invoiceId, $tentativas, $correlationId)) {
+                    // Rejeição temporária da SEFIN: o item espera em PENDING sem segurar a fila
+                    // (a DPS rejeitada não está em voo) e o próximo item segue normalmente.
+                    continue;
                 } else {
                     $status = $nota ? (string) ($nota['status'] ?? '') : '';
                     $err = $nota ? (string) ($nota['erro_api'] ?? '') : '';
@@ -352,6 +356,70 @@ if (empty($config)) {
                 break;
             }
         }
+    }
+
+    /**
+     * Rejeição da SEFIN com código temporário (ex.: E0160): agenda nova tentativa com espera
+     * crescente (QueueStatePolicy::TEMPORARY_REJECTION_RETRY_DELAYS). A nova tentativa gera uma
+     * DPS nova, já que a anterior foi recusada. Retorna false quando não é o caso ou quando as
+     * tentativas acabaram; aí o item vai para ERROR como qualquer rejeição.
+     */
+    private function scheduleTemporaryRejectionRetry(
+        QueueRepository $queueRepo,
+        LogRepository $logRepo,
+        QueueErrorClassifierService $errorClassifier,
+        ?array $nota,
+        int $id,
+        int $invoiceId,
+        int $tentativas,
+        string $correlationId
+    ): bool {
+        if (!$nota || trim((string) ($nota['status'] ?? '')) !== 'REJEITADA') {
+            return false;
+        }
+
+        $erroApi = (string) ($nota['erro_api'] ?? '');
+        $code = $errorClassifier->temporarySefinRejectionCode($erroApi);
+        if ($code === null) {
+            return false;
+        }
+
+        $delay = QueueStatePolicy::temporaryRejectionRetryDelay($tentativas);
+        if ($delay === null) {
+            return false;
+        }
+
+        $nextAt = time() + $delay;
+        $message = self::temporaryRejectionRetryMessage($code, $nextAt, $erroApi);
+        $nextCheckAt = $queueRepo->markRetry($id, $message, $delay);
+        $logRepo->insert(
+            (int) ($nota['id'] ?? 0) ?: null,
+            'QUEUE_RETRY_SEFIN_TEMPORARIA',
+            json_encode([
+                'queue_id' => $id,
+                'invoiceid' => $invoiceId,
+                'codigo' => $code,
+                'tentativa' => $tentativas + 1,
+                'espera_segundos' => $delay,
+                'proxima_tentativa' => $nextCheckAt,
+            ], JSON_UNESCAPED_UNICODE),
+            $message,
+            $correlationId
+        );
+
+        return true;
+    }
+
+    public static function temporaryRejectionRetryMessage(string $code, int $nextAt, string $erroApi): string
+    {
+        $message = sprintf(
+            'Rejeição temporária da SEFIN (%s). Nova tentativa automática a partir de %s, com uma DPS nova.',
+            $code,
+            date('d/m/Y H:i', $nextAt)
+        );
+        $erroApi = trim($erroApi);
+
+        return $erroApi !== '' ? $message . ' Detalhe: ' . $erroApi : $message;
     }
 
     private function processStatusBatch(int $limit, int $waitIntervalSeconds): void

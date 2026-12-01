@@ -26,6 +26,44 @@ final class QueueStatePolicy
      * Momento em que o item entrou em RUNNING. O claim grava ultima_tentativa;
      * updated_at e created_at são apenas fallback para linhas antigas.
      */
+    /**
+     * Espera antes de cada nova tentativa automática depois de uma rejeição temporária da SEFIN
+     * (QueueErrorClassifierService::TEMPORARY_SEFIN_REJECTION_CODES): 5, 10, 20 e 30 minutos.
+     * São até 4 novas tentativas (5 envios), cobrindo pouco mais de 1 hora, dentro de MAX_TENTATIVAS.
+     */
+    public const TEMPORARY_REJECTION_RETRY_DELAYS = [300, 600, 1200, 1800];
+
+    /**
+     * Segundos de espera até a próxima tentativa depois de uma rejeição temporária da SEFIN,
+     * ou null quando as tentativas acabaram e a rejeição fica como erro final.
+     *
+     * @param int $tentativasAnteriores tentativas do item antes desta (o claim devolve o valor anterior ao incremento)
+     */
+    public static function temporaryRejectionRetryDelay(int $tentativasAnteriores): ?int
+    {
+        $index = max(0, $tentativasAnteriores);
+        if ($index >= self::MAX_TENTATIVAS || !isset(self::TEMPORARY_REJECTION_RETRY_DELAYS[$index])) {
+            return null;
+        }
+
+        return self::TEMPORARY_REJECTION_RETRY_DELAYS[$index];
+    }
+
+    /**
+     * Item PENDING pode ser pego pelo claim? Sem agendamento (next_check_at vazio) ou com o horário já atingido.
+     */
+    public static function isPendingDue(?string $nextCheckAt, int $now): bool
+    {
+        $nextCheckAt = trim((string) $nextCheckAt);
+        if ($nextCheckAt === '') {
+            return true;
+        }
+
+        $ts = strtotime($nextCheckAt);
+
+        return $ts === false || $ts <= $now;
+    }
+
     public static function runningSince(array $row): ?string
     {
         foreach (['ultima_tentativa', 'updated_at', 'created_at'] as $field) {
