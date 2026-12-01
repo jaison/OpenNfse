@@ -17,9 +17,11 @@ final class InvoiceQueueStatusView
     private const SUPERSEDED = ['', 'REJEITADA', 'ERRO', 'CANCELADA'];
 
     /**
+     * @param string|null $nextAttemptAt next_check_at do item; num PENDING, horário da nova tentativa
+     *                                   agendada depois de uma rejeição temporária da SEFIN
      * @return array{label: string, hint: string}|null null quando o status da nota deve ser mostrado como está
      */
-    public static function forQueue(?string $queueStatus, string $notaStatus): ?array
+    public static function forQueue(?string $queueStatus, string $notaStatus, ?string $nextAttemptAt = null, ?int $now = null): ?array
     {
         if (!in_array($notaStatus, self::SUPERSEDED, true)) {
             return null;
@@ -27,6 +29,15 @@ final class InvoiceQueueStatusView
 
         switch ($queueStatus) {
             case 'PENDING':
+                $now = $now ?? time();
+                if (!QueueStatePolicy::isPendingDue($nextAttemptAt, $now)) {
+                    return [
+                        'label' => 'NA FILA',
+                        'hint' => 'rejeição temporária da SEFIN; nova tentativa automática a partir de '
+                            . date('d/m/Y H:i', (int) strtotime((string) $nextAttemptAt)),
+                    ];
+                }
+
                 return ['label' => 'NA FILA', 'hint' => 'aguardando o próximo ciclo da fila'];
             case 'RUNNING':
                 return ['label' => 'ENVIANDO', 'hint' => 'a fila está processando esta fatura'];

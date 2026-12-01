@@ -92,6 +92,15 @@ final class QueueErrorClassifierServiceTest extends TestCase
         $this->assertFalse($this->classifier->isTransientApiOutage('NFS-e rejeitada por código municipal inválido.'));
     }
 
+    public function testDigitsContaining503AreNotAnApiOutage(): void
+    {
+        $this->assertFalse($this->classifier->isTransientApiOutage(
+            'Client error: 400 Bad Request Resposta: {"idDPS":"DPS355030800000000000100900000000000000001","erros":[{"Codigo":"E0160"}]}'
+        ));
+        $this->assertTrue($this->classifier->isTransientApiOutage('Server error: 503 Service Unavailable'));
+        $this->assertTrue($this->classifier->isTransientApiOutage('HTTP 503'));
+    }
+
     public function testCaseInsensitiveMatching(): void
     {
         $e = new NfseModuleException('CONFIGURAÇÃO NÃO ENCONTRADA');

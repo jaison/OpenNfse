@@ -58,12 +58,22 @@ final class Capsule
     /** Retorno de update(). 0 mantém o padrão dos testes que não simulam linha alterada. */
     public static int $updateResult = 0;
 
+    /** @var array<string, array<int, \Closure>> closures recebidas por where(), por tabela (não são executadas) */
+    public static array $whereClosures = [];
+
+    /** Expressão SQL crua: o stub devolve o próprio texto, para os testes conferirem. */
+    public static function raw(string $value): string
+    {
+        return $value;
+    }
+
     public static function reset(): void
     {
         self::$inserts = [];
         self::$deletes = [];
         self::$updates = [];
         self::$updateResult = 0;
+        self::$whereClosures = [];
         self::$rows = [];
         self::$statements = [];
         self::$columns = [];
@@ -87,7 +97,9 @@ final class CapsuleQueryStub
 
     public function where(...$args): self
     {
-        if (count($args) === 2 && is_string($args[0]) && is_scalar($args[1])) {
+        if (count($args) === 1 && $args[0] instanceof \Closure) {
+            Capsule::$whereClosures[$this->table][] = $args[0];
+        } elseif (count($args) === 2 && is_string($args[0]) && is_scalar($args[1])) {
             $this->equals[$args[0]] = $args[1];
         } elseif (count($args) === 3 && is_string($args[0]) && $args[1] === '=' && is_scalar($args[2])) {
             $this->equals[$args[0]] = $args[2];
@@ -97,6 +109,11 @@ final class CapsuleQueryStub
     }
 
     public function orderBy(...$args): self
+    {
+        return $this;
+    }
+
+    public function limit(...$args): self
     {
         return $this;
     }
