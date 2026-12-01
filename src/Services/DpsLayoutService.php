@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace OpenNfse\Services;
 
+use OpenNfse\Exceptions\NfseValidationException;
+use OpenNfse\Helpers\DocumentoFiscal;
+
 /**
  * Decide qual leiaute da DPS enviar e, com ele, o pacote de esquemas (XSD)
  * que a SDK usa para montar o XML. É o único lugar que faz essa escolha.
@@ -153,6 +156,52 @@ final class DpsLayoutService
     public static function schemaForDps(object $dps): string
     {
         return self::schemaPackage(self::layoutFromDps($dps));
+    }
+
+    /**
+     * CNPJ alfanumérico só existe no pacote 20261124: no 20260209 o TSCNPJ é
+     * [0-9]{14} e o TSIdDPS é DPS[0-9]{42}, então a DPS sairia inválida.
+     */
+    public static function aceitaCnpjAlfanumerico(string $layout): bool
+    {
+        return $layout === self::LAYOUT_NT009;
+    }
+
+    /**
+     * Mensagem quando o leiaute da DPS não aceita CNPJ alfanumérico. $quem é
+     * "do emissor" ou "do tomador".
+     */
+    public static function mensagemCnpjAlfanumericoNoLeiauteAnterior(string $quem): string
+    {
+        return sprintf(
+            'O CNPJ alfanumérico %s só é aceito no leiaute da NT 009 (pacote %s). O leiaute em uso, %s (pacote %s), '
+            . 'aceita só CNPJ numérico. Em produção o leiaute novo vale a partir de %s; se o leiaute estiver forçado '
+            . 'em Configurações, volte para Automático.',
+            $quem,
+            self::SCHEMA_NT009,
+            self::layoutLabel(self::LAYOUT_PRE_NT009),
+            self::SCHEMA_PRE_NT009,
+            self::productionStart()->format('d/m/Y')
+        );
+    }
+
+    /**
+     * Bloqueia a DPS com CNPJ alfanumérico (emissor ou tomador) no leiaute
+     * que não o aceita, em vez de enviar um XML inválido à SEFIN.
+     *
+     * @throws NfseValidationException
+     */
+    public static function assertCnpjAlfanumericoAceito(string $layout, string $cnpjEmissor, string $tomadorDocumento = ''): void
+    {
+        if (self::aceitaCnpjAlfanumerico($layout)) {
+            return;
+        }
+        if (DocumentoFiscal::ehCnpjAlfanumerico($cnpjEmissor)) {
+            throw new NfseValidationException(self::mensagemCnpjAlfanumericoNoLeiauteAnterior('do emissor'));
+        }
+        if ($tomadorDocumento !== '' && DocumentoFiscal::ehCnpjAlfanumerico($tomadorDocumento)) {
+            throw new NfseValidationException(self::mensagemCnpjAlfanumericoNoLeiauteAnterior('do tomador'));
+        }
     }
 
     /**

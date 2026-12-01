@@ -58,12 +58,21 @@ final class Capsule
     /** Retorno de update(). 0 mantém o padrão dos testes que não simulam linha alterada. */
     public static int $updateResult = 0;
 
+    /** @var array<string, array<int, array<string, mixed>>> igualdades simples recebidas por where(), por tabela */
+    public static array $wheres = [];
+
+    public static function connection(): CapsuleConnectionStub
+    {
+        return new CapsuleConnectionStub();
+    }
+
     public static function reset(): void
     {
         self::$inserts = [];
         self::$deletes = [];
         self::$updates = [];
         self::$updateResult = 0;
+        self::$wheres = [];
         self::$rows = [];
         self::$statements = [];
         self::$columns = [];
@@ -89,6 +98,7 @@ final class CapsuleQueryStub
     {
         if (count($args) === 2 && is_string($args[0]) && is_scalar($args[1])) {
             $this->equals[$args[0]] = $args[1];
+            Capsule::$wheres[$this->table][] = [$args[0] => $args[1]];
         } elseif (count($args) === 3 && is_string($args[0]) && $args[1] === '=' && is_scalar($args[2])) {
             $this->equals[$args[0]] = $args[2];
         }
@@ -97,6 +107,11 @@ final class CapsuleQueryStub
     }
 
     public function orderBy(...$args): self
+    {
+        return $this;
+    }
+
+    public function lockForUpdate(): self
     {
         return $this;
     }
@@ -167,6 +182,14 @@ final class CapsuleQueryStub
     {
         Capsule::$inserts[$this->table][] = $data;
         return true;
+    }
+}
+
+final class CapsuleConnectionStub
+{
+    public function transaction(callable $callback): mixed
+    {
+        return $callback();
     }
 }
 

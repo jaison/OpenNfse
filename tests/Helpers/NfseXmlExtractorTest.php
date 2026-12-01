@@ -152,4 +152,17 @@ XML;
 
         $this->assertSame($porElemento, NfseXmlExtractor::resolveChaveAcesso($xml));
     }
+
+    public function testChaveComCnpjAlfanumerico(): void
+    {
+        // Cód.Mun.(7) + Amb.(1) + Tipo(1) + CNPJ 12ABC34501DE35 (exemplo da Receita) + resto numérico.
+        $chave = '355030812' . '12ABC34501DE35' . str_repeat('0', 26) . '1';
+        $this->assertSame(50, strlen($chave));
+        $xml = '<NFSe><infNFSe Id="NFS' . $chave . '"><nNFSe>1</nNFSe></infNFSe></NFSe>';
+
+        $this->assertSame($chave, NfseXmlExtractor::chaveDeInfNfseId('NFS' . $chave));
+        $this->assertSame($chave, NfseXmlExtractor::resolveChaveAcesso($xml));
+        $this->assertNull(NfseXmlExtractor::chaveDeInfNfseId('NFS' . substr($chave, 0, 49)));
+        $this->assertNull(NfseXmlExtractor::chaveDeInfNfseId('NFS' . str_repeat('9', 49) . '-'));
+    }
 }

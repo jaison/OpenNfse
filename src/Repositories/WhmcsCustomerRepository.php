@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenNfse\Repositories;
 
 use OpenNfse\Exceptions\NfseValidationException;
+use OpenNfse\Helpers\DocumentoFiscal;
 use WHMCS\Database\Capsule;
 
 final class WhmcsCustomerRepository
@@ -26,12 +27,15 @@ final class WhmcsCustomerRepository
             ->first();
 
         $value = $row ? (string) ($row->value ?? '') : '';
-        $value = preg_replace('/\D/', '', $value);
-        if (!$value) {
+        $value = DocumentoFiscal::normalizar($value);
+        if ($value === '') {
             throw new NfseValidationException('CPF/CNPJ do tomador não informado (custom field).');
         }
-        if (strlen($value) !== 11 && strlen($value) !== 14) {
+        if (DocumentoFiscal::tipo($value) === null) {
             throw new NfseValidationException('CPF/CNPJ do tomador inválido (tamanho).');
+        }
+        if (DocumentoFiscal::ehCnpjAlfanumerico($value) && !DocumentoFiscal::cnpjValido($value)) {
+            throw new NfseValidationException('CNPJ alfanumérico do tomador inválido (dígito verificador não confere).');
         }
         return $value;
     }

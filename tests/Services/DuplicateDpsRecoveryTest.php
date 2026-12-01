@@ -102,4 +102,11 @@ final class DuplicateDpsRecoveryTest extends TestCase
             . $this->dps($idDps, $tomador, $valor)
             . '</infNFSe></NFSe>';
     }
+
+    public function testUnresolvedMessageComCnpjAlfanumerico(): void
+    {
+        $id = 'DPS3550308212ABC34501DE3500900000000000002001';
+        $msg = DuplicateDpsRecovery::unresolvedMessage($id, 'motivo', 'E0014');
+        $this->assertStringContainsString('série 900, DPS nº 2001', $msg);
+    }
 }

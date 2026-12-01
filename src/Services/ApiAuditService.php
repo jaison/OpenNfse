@@ -6,6 +6,7 @@ namespace OpenNfse\Services;
 
 use OpenNfse\Api\NfsePhpSdkAdapter;
 use OpenNfse\Exceptions\NfseModuleException;
+use OpenNfse\Helpers\DocumentoFiscal;
 use OpenNfse\Helpers\NfseXmlExtractor;
 use OpenNfse\Module;
 use OpenNfse\Repositories\ApiAuditRepository;
@@ -23,7 +24,7 @@ final class ApiAuditService
         }
 
         $environment = trim((string) ($config['environment'] ?? 'producao'));
-        $cnpjConsulta = preg_replace('/\D+/', '', (string) ($config['cnpj_emissor'] ?? ''));
+        $cnpjConsulta = DocumentoFiscal::normalizar((string) ($config['cnpj_emissor'] ?? ''));
         $sdkConfig = $this->buildSdkConfig($config);
         $repo = new ApiAuditRepository();
         $state = $repo->getSyncState($environment);
