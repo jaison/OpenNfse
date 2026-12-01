@@ -7,6 +7,7 @@ namespace OpenNfse\Services;
 use OpenNfse\Api\NfsePhpSdkAdapter;
 use OpenNfse\Dto\ConsultarDpsResult;
 use OpenNfse\Exceptions\NfseModuleException;
+use OpenNfse\Helpers\DocumentoFiscal;
 use OpenNfse\Module;
 use OpenNfse\Repositories\ConfigRepository;
 use OpenNfse\Repositories\DpsApiAuditRepository;
@@ -344,7 +345,7 @@ final class DpsApiAuditService
     private function getCurrentSequenceLastNumber(array $config): ?int
     {
         $environment = trim((string) ($config['environment'] ?? ''));
-        $cnpjEmissor = preg_replace('/\D+/', '', (string) ($config['cnpj_emissor'] ?? ''));
+        $cnpjEmissor = DocumentoFiscal::normalizar((string) ($config['cnpj_emissor'] ?? ''));
         $serieDps = trim((string) ($config['serie_dps'] ?? ''));
         if ($environment === '' || $cnpjEmissor === '' || $serieDps === '') {
             return null;
@@ -361,7 +362,7 @@ final class DpsApiAuditService
 
     private function buildExpectedIdDps(array $config, int $number): string
     {
-        $cnpjEmissor = preg_replace('/\D+/', '', (string) ($config['cnpj_emissor'] ?? ''));
+        $cnpjEmissor = DocumentoFiscal::normalizar((string) ($config['cnpj_emissor'] ?? ''));
         $codigoIbge = trim((string) ($config['codigo_ibge'] ?? ''));
         $serieDps = trim((string) ($config['serie_dps'] ?? ''));
         if ($cnpjEmissor === '' || $codigoIbge === '' || $serieDps === '') {

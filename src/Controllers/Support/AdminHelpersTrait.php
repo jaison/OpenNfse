@@ -433,7 +433,7 @@ trait AdminHelpersTrait
             'environment' => 'Use homologação para testes e produção somente quando toda a configuração fiscal já estiver validada.',
             'certificate_path' => 'Informe o caminho absoluto do arquivo .pfx disponível no servidor do WHMCS.',
             'certificate_password' => 'Não aparece depois de salva. Preencha só para trocar a senha.',
-            'cnpj_emissor' => 'Digite apenas números para manter o CNPJ no formato esperado pelas validações do módulo.',
+            'cnpj_emissor' => 'Com ou sem pontuação. Aceita o CNPJ alfanumérico (ex.: 12.ABC.345/01DE-35).',
             'prestador_informar_im' => 'Defina se a inscrição municipal deve ser enviada de forma obrigatória ao prestador.',
             'inscricao_municipal' => 'Obrigatória quando a prefeitura ou o ambiente nacional exigirem a IM do prestador.',
             'codigo_ibge' => 'Código IBGE do município do prestador. É usado em diversos pontos do payload fiscal.',

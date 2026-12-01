@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenNfse\Services;
 
+use OpenNfse\Helpers\DocumentoFiscal;
 use OpenNfse\Helpers\NameNormalizer;
 use OpenNfse\Repositories\IbgeMunicipioRepository;
 use TCPDF;
@@ -1300,14 +1301,7 @@ final class LocalNfsePdfGenerator
 
     private function formatCnpjCpf($value)
     {
-        $n = preg_replace('/\D/', '', (string)$value);
-        if (strlen($n) === 14) {
-            return preg_replace('/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/', '$1.$2.$3/$4-$5', $n);
-        }
-        if (strlen($n) === 11) {
-            return preg_replace('/(\d{3})(\d{3})(\d{3})(\d{2})/', '$1.$2.$3-$4', $n);
-        }
-        return (string)$value;
+        return DocumentoFiscal::formatar((string)$value);
     }
 
     private function formatCep($value)

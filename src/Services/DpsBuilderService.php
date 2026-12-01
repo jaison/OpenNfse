@@ -9,6 +9,7 @@ use OpenNfse\Exceptions\NfseValidationException;
 use OpenNfse\Helpers\AddonVersion;
 use OpenNfse\Helpers\BacenCurrency;
 use OpenNfse\Helpers\BrasiliaTime;
+use OpenNfse\Helpers\DocumentoFiscal;
 use OpenNfse\Helpers\EnderecoParser;
 use WHMCS\Database\Capsule;
 
@@ -29,9 +30,12 @@ final class DpsBuilderService
         $nbsPadrao = (string) ($config['nbs_padrao'] ?? '');
         $aliquotaIss = (float) ($config['aliquota_iss'] ?? 0);
 
-        $cnpjEmissorDigits = preg_replace('/\D/', '', $cnpjEmissor);
-        if (!$cnpjEmissorDigits || strlen($cnpjEmissorDigits) !== 14) {
+        $cnpjEmissorDigits = DocumentoFiscal::normalizar($cnpjEmissor);
+        if (!DocumentoFiscal::ehCnpj($cnpjEmissorDigits)) {
             throw new NfseValidationException('CNPJ do emissor inválido.');
+        }
+        if (DocumentoFiscal::ehCnpjAlfanumerico($cnpjEmissorDigits) && !DocumentoFiscal::cnpjValido($cnpjEmissorDigits)) {
+            throw new NfseValidationException('CNPJ alfanumérico do emissor inválido (dígito verificador não confere).');
         }
 
         if ($codigoIbge === '' || !ctype_digit($codigoIbge) || strlen($codigoIbge) !== 7) {
@@ -147,12 +151,17 @@ final class DpsBuilderService
             'email' => $tomadorEmail,
         ];
 
+        $tomadorDigits = '';
         if (!$isExterior) {
-            $tomadorDigits = preg_replace('/\D/', '', $tomadorCpfCnpj);
-            if (!$tomadorDigits || (strlen($tomadorDigits) !== 11 && strlen($tomadorDigits) !== 14)) {
+            $tomadorDigits = DocumentoFiscal::normalizar($tomadorCpfCnpj);
+            $tomadorTipo = DocumentoFiscal::tipo($tomadorDigits);
+            if ($tomadorTipo === null) {
                 throw new NfseValidationException('CPF/CNPJ do tomador inválido.');
             }
-            $tomadorIsCnpj = strlen($tomadorDigits) === 14;
+            if (DocumentoFiscal::ehCnpjAlfanumerico($tomadorDigits) && !DocumentoFiscal::cnpjValido($tomadorDigits)) {
+                throw new NfseValidationException('CNPJ alfanumérico do tomador inválido (dígito verificador não confere).');
+            }
+            $tomadorIsCnpj = $tomadorTipo === DocumentoFiscal::CNPJ;
             $toma[$tomadorIsCnpj ? 'CNPJ' : 'CPF'] = $tomadorDigits;
 
             $cep = preg_replace('/\D/', '', (string) ($client['postcode'] ?? ''));
@@ -301,6 +310,11 @@ final class DpsBuilderService
         $agora = $agora !== null ? \DateTimeImmutable::createFromInterface($agora) : new \DateTimeImmutable('now');
         $layoutService = new DpsLayoutService();
         $layout = $layoutService->effectiveLayout($config, $agora);
+        DpsLayoutService::assertCnpjAlfanumericoAceito(
+            $layout,
+            $cnpjEmissorDigits,
+            $tomadorDigits
+        );
 
         if ($layout === DpsLayoutService::LAYOUT_NT009 && isset($serv['comExt']['vServMoeda'])) {
             // NT 009 Release 2: vServMoeda passou a se chamar vFatura (opcional).

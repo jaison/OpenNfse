@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenNfse\Controllers;
 
 use OpenNfse\Exceptions\NfseModuleException;
+use OpenNfse\Helpers\DocumentoFiscal;
 use OpenNfse\Module;
 use OpenNfse\Repositories\ConfigRepository;
 use OpenNfse\Repositories\GroupServiceCodeRepository;
@@ -153,10 +154,10 @@ final class SequenciaisController
     public function sequenciaisInit(): void
     {
         $environment = trim((string) ($_POST['environment'] ?? ''));
-        $cnpj = preg_replace('/\D/', '', trim((string) ($_POST['cnpj_emissor'] ?? '')));
+        $cnpj = DocumentoFiscal::normalizar(trim((string) ($_POST['cnpj_emissor'] ?? '')));
         $serie = trim((string) ($_POST['serie_dps'] ?? ''));
         $last = trim((string) ($_POST['last_number'] ?? ''));
-        if (!in_array($environment, ['homologacao', 'producao'], true) || $cnpj === '' || strlen($cnpj) !== 14 || $serie === '' || $last === '' || !ctype_digit($last)) {
+        if (!in_array($environment, ['homologacao', 'producao'], true) || !DocumentoFiscal::ehCnpj($cnpj) || $serie === '' || $last === '' || !ctype_digit($last)) {
             Module::ui()->renderError('Parâmetros inválidos.');
             return;
         }

@@ -125,7 +125,9 @@ final class NfseXmlExtractor
     }
 
     /**
-     * Chave de 50 dígitos a partir de "NFS" + chave, ou da chave já sem prefixo.
+     * Chave de 50 posições a partir de "NFS" + chave, ou da chave já sem
+     * prefixo. Com CNPJ alfanumérico a inscrição federal dentro da chave tem
+     * letras (TSIdNFSe/TSChaveNFSe do pacote 20261124: [0-9A-Z]).
      */
     public static function chaveDeInfNfseId(?string $id): ?string
     {
@@ -135,11 +137,11 @@ final class NfseXmlExtractor
         }
         $id = (string) preg_replace('/^NFS/i', '', $id);
 
-        return preg_match('/^\d{50}$/', $id) === 1 ? $id : null;
+        return preg_match('/^[0-9A-Z]{50}$/', $id) === 1 ? $id : null;
     }
 
     /**
-     * Elemento de chave, quando existir; senão o Id de infNFSe. Só devolve 50 dígitos.
+     * Elemento de chave, quando existir; senão o Id de infNFSe. Só devolve 50 posições [0-9A-Z].
      */
     public static function resolveChaveAcesso(string $xml): ?string
     {

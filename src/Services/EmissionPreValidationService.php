@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenNfse\Services;
 
 use OpenNfse\Exceptions\NfseValidationException;
+use OpenNfse\Helpers\DocumentoFiscal;
 use OpenNfse\Repositories\WhmcsCustomerRepository;
 
 final class EmissionPreValidationService
@@ -39,10 +40,13 @@ final class EmissionPreValidationService
             $errors[] = 'senha do certificado não configurada';
         }
 
-        $cnpjEmissor = preg_replace('/\D/', '', (string) ($config['cnpj_emissor'] ?? ''));
-        if ($cnpjEmissor === '' || strlen($cnpjEmissor) !== 14) {
+        $cnpjEmissor = DocumentoFiscal::normalizar((string) ($config['cnpj_emissor'] ?? ''));
+        if (!DocumentoFiscal::ehCnpj($cnpjEmissor)) {
             $errors[] = 'CNPJ do emissor inválido';
+        } elseif (DocumentoFiscal::ehCnpjAlfanumerico($cnpjEmissor) && !DocumentoFiscal::cnpjValido($cnpjEmissor)) {
+            $errors[] = 'CNPJ alfanumérico do emissor inválido (dígito verificador não confere)';
         }
+        $tomadorDocumento = '';
 
         $codigoIbge = trim((string) ($config['codigo_ibge'] ?? ''));
         if ($codigoIbge === '' || !ctype_digit($codigoIbge) || strlen($codigoIbge) !== 7) {
@@ -95,7 +99,7 @@ final class EmissionPreValidationService
                 $errors[] = 'custom field de CPF/CNPJ do tomador não configurado';
             } else {
                 try {
-                    (new WhmcsCustomerRepository())->getCpfCnpjFromCustomField((int) ($client['id'] ?? 0), $customFieldId);
+                    $tomadorDocumento = (new WhmcsCustomerRepository())->getCpfCnpjFromCustomField((int) ($client['id'] ?? 0), $customFieldId);
                 } catch (\Throwable $e) {
                     $errors[] = trim($e->getMessage()) !== '' ? trim($e->getMessage()) : 'CPF/CNPJ do tomador inválido';
                 }
@@ -113,6 +117,16 @@ final class EmissionPreValidationService
             if (trim((string) ($client['postcode'] ?? '')) === '') {
                 $errors[] = 'código postal do tomador no exterior não informado';
             }
+        }
+
+        try {
+            DpsLayoutService::assertCnpjAlfanumericoAceito(
+                (new DpsLayoutService())->effectiveLayout($config),
+                $cnpjEmissor,
+                $tomadorDocumento
+            );
+        } catch (NfseValidationException $e) {
+            $errors[] = rtrim($e->getMessage(), '.');
         }
 
         if (!empty($errors)) {

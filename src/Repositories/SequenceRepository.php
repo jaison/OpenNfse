@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace OpenNfse\Repositories;
 
 use OpenNfse\Exceptions\NfseModuleException;
+use OpenNfse\Helpers\DocumentoFiscal;
 use WHMCS\Database\Capsule;
 
 final class SequenceRepository
 {
     public function next(string $environment, string $cnpjEmissor, string $serieDps): int
     {
-        $cnpjEmissor = preg_replace('/\D/', '', $cnpjEmissor);
-        if (!$cnpjEmissor) {
+        // Numérico continua só com os números (as linhas que já existem batem); o
+        // alfanumérico fica em maiúsculas, sem máscara.
+        $cnpjEmissor = DocumentoFiscal::normalizar($cnpjEmissor);
+        if ($cnpjEmissor === '') {
             throw new NfseModuleException('CNPJ do emissor inválido para sequencial.');
         }
 

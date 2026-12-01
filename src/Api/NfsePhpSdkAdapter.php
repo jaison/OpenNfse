@@ -8,6 +8,7 @@ use OpenNfse\Dto\CancelarResult;
 use OpenNfse\Dto\ConsultarDpsResult;
 use OpenNfse\Dto\ConsultarNfseResult;
 use OpenNfse\Dto\EmitirResult;
+use OpenNfse\Helpers\DocumentoFiscal;
 use OpenNfse\Helpers\NfseXmlExtractor;
 use OpenNfse\Services\DpsLayoutService;
 
@@ -108,19 +109,21 @@ final class NfsePhpSdkAdapter implements SdkAdapterInterface
      * Formas do ID da DPS para a consulta na SEFIN, na ordem de tentativa. A
      * produção restrita passou a exigir só os 42 números (E2400 "O ID da DPS
      * deve conter 42 números"); a forma com o prefixo "DPS" fica como segunda
-     * tentativa, para o ambiente que ainda a exigir. Um ID fora desse formato
-     * vai como veio.
+     * tentativa, para o ambiente que ainda a exigir. Com CNPJ alfanumérico os
+     * "42 números" têm letras na inscrição (TSIdDPS do pacote 20261124) e as
+     * duas formas seguem a mesma ordem. Um ID fora desse formato vai como veio.
      *
      * @return string[]
      */
     public static function formasIdDps(string $idDps): array
     {
         $id = trim($idDps);
-        if (preg_match('/^(?:DPS)?(\d{42})$/i', $id, $m) !== 1) {
+        if (preg_match('/^(?:DPS)?(' . DocumentoFiscal::ID_DPS_CORPO_REGEX . ')$/i', $id, $m) !== 1) {
             return [$idDps];
         }
+        $corpo = strtoupper($m[1]);
 
-        return [$m[1], 'DPS' . $m[1]];
+        return [$corpo, 'DPS' . $corpo];
     }
 
     /**
