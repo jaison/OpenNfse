@@ -26,6 +26,7 @@ use OpenNfse\Services\InvoiceEmailService;
 use OpenNfse\Services\NfseService;
 use OpenNfse\Services\QueueErrorClassifierService;
 use OpenNfse\Services\QueueService;
+use OpenNfse\Services\QueueStatePolicy;
 use OpenNfse\Services\StorageService;
 use OpenNfse\Services\TokenService;
 use WHMCS\Database\Capsule;
@@ -290,6 +291,7 @@ final class ReportsController
         $messages = [
             'status_done' => ['ok', 'Consulta de status executada.'],
             'status_error' => ['danger', 'Erro ao consultar status. Verifique os logs do módulo.'],
+            'status_temporary' => ['warn', QueueStatePolicy::MANUAL_LOOKUP_TEMPORARY_MESSAGE],
             'reemitir_gateway_disabled' => ['danger', 'Reemissão manual desativada para o gateway de pagamento desta fatura.'],
             'reemitir_enqueued' => ['ok', 'Reemissão manual enfileirada. O cron processará em breve.'],
             'reemitir_requested' => ['ok', 'Reemissão manual solicitada. Verifique o status e o XML na fatura.'],

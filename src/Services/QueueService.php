@@ -456,10 +456,13 @@ if (empty($config)) {
 
             try {
                 $nfseService->consultarStatus($invoiceId, $correlationId);
+                $falhaTemporaria = $nfseService->consultaFalhaTemporaria();
                 $nota = $notaRepo->findByInvoiceId($invoiceId);
                 if ($this->shouldMarkQueueDone($nota)) {
                     $queueRepo->markDone($id);
                     $logRepo->insert(null, 'QUEUE_DONE', json_encode(['queue_id' => $id, 'invoiceid' => $invoiceId], JSON_UNESCAPED_UNICODE), null, $correlationId);
+                } elseif ($falhaTemporaria !== null) {
+                    $this->handleTemporaryLookupFailure($queueRepo, $logRepo, $job, $falhaTemporaria, $nextInterval, $correlationId);
                 } elseif ($this->shouldKeepWaitingForStatus($nota)) {
                     $queueRepo->touchWaitStatus($id, $nextInterval);
                 } else {
@@ -477,6 +480,49 @@ if (empty($config)) {
                 }
             }
         }
+    }
+
+    /**
+     * A SEFIN falhou temporariamente na consulta (HTTP 5xx, E999, timeout): a nota pode existir, então
+     * o item continua em WAIT_STATUS com a espera crescente de sempre. Depois de
+     * QueueStatePolicy::LOOKUP_FAILURE_LIMIT_SECONDS de falhas seguidas, o item vai para ERROR sem
+     * mexer na nota. O início das falhas fica no last_error do item (sem coluna nova): qualquer
+     * outro resultado da consulta grava outro last_error e zera a contagem.
+     */
+    private function handleTemporaryLookupFailure(
+        QueueRepository $queueRepo,
+        LogRepository $logRepo,
+        array $job,
+        string $motivo,
+        int $nextInterval,
+        string $correlationId,
+        ?int $now = null
+    ): void {
+        $now = $now ?? time();
+        $id = (int) ($job['id'] ?? 0);
+        $invoiceId = (int) ($job['invoiceid'] ?? 0);
+        $since = QueueStatePolicy::lookupFailureSince(isset($job['last_error']) ? (string) $job['last_error'] : null) ?? $now;
+
+        if (QueueStatePolicy::isLookupFailureLimitReached($since, $now)) {
+            $message = QueueStatePolicy::lookupFailureLimitMessage($motivo);
+            $queueRepo->markError($id, $message);
+            $logRepo->insert(
+                null,
+                'QUEUE_ERROR',
+                json_encode([
+                    'queue_id' => $id,
+                    'invoiceid' => $invoiceId,
+                    'motivo' => $motivo,
+                    'falhas_desde' => date('Y-m-d H:i:s', $since),
+                ], JSON_UNESCAPED_UNICODE),
+                $message,
+                $correlationId
+            );
+
+            return;
+        }
+
+        $queueRepo->touchWaitStatus($id, $nextInterval, QueueStatePolicy::lookupFailureMessage($motivo, $since));
     }
 
     private function shouldMarkQueueDone(?array $nota): bool

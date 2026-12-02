@@ -54,6 +54,8 @@ final class QueueController
         $msg = (string) ($_REQUEST['msg'] ?? '');
         if ($msg === 'check_done') {
             echo Ui::callout('ok', 'Consulta executada', 'Verifique o status na lista e/ou na fatura.');
+        } elseif ($msg === 'check_temporary') {
+            echo Ui::callout('warn', 'SEFIN indisponível na consulta', QueueStatePolicy::MANUAL_LOOKUP_TEMPORARY_MESSAGE);
         } elseif ($msg === 'check_error') {
             echo Ui::callout('danger', 'Erro ao consultar status', 'Verifique os logs do módulo.');
         } elseif ($msg === 'process_done') {
@@ -490,13 +492,21 @@ final class QueueController
         }
 
         try {
-            (new NfseService())->consultarStatus($invoiceId, (string) ($row['correlation_id'] ?? ''));
+            $nfseService = new NfseService();
+            $nfseService->consultarStatus($invoiceId, (string) ($row['correlation_id'] ?? ''));
+            $falhaTemporaria = $nfseService->consultaFalhaTemporaria();
             $nota = (new NotaRepository())->findByInvoiceId($invoiceId);
             $status = trim((string) ($nota['status'] ?? ''));
             $chave = trim((string) ($nota['chave_acesso'] ?? ''));
             if ($status === 'EMITIDA' && $chave !== '') {
                 // O e-mail automático já foi tratado por consultarStatus() quando a nota passou a EMITIDA.
                 $queueRepo->markDone($queueId);
+            } elseif ($falhaTemporaria !== null) {
+                // Falha temporária da SEFIN: o item segue aguardando, sem zerar o início das falhas seguidas.
+                $since = QueueStatePolicy::lookupFailureSince(isset($row['last_error']) ? (string) $row['last_error'] : null) ?? time();
+                $queueRepo->touchWaitStatus($queueId, $nextInterval, QueueStatePolicy::lookupFailureMessage($falhaTemporaria, $since));
+                $this->redirectFila(['msg' => 'check_temporary'], true);
+                return;
             } elseif ($status === 'PROCESSANDO' || ($status === 'EMITIDA' && $chave === '')) {
                 $queueRepo->touchWaitStatus($queueId, $nextInterval);
             } else {
