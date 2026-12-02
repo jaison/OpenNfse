@@ -43,6 +43,8 @@ final class AdminTopNav
             // Com pendência, o contador colorido já indica o estado; o ponto aparece só quando está tudo em dia.
             . 'li[data-opennfse-state="warn"]>#Menu-OpenNfse .opennfse-topnav-dot,'
             . 'li[data-opennfse-state="danger"]>#Menu-OpenNfse .opennfse-topnav-dot{display:none}'
+            . 'li[data-opennfse-state="danger"] .opennfse-topnav-estado{color:var(--opennfse-nav-danger)!important;font-weight:600}'
+            . 'li[data-opennfse-state="warn"] .opennfse-topnav-estado{font-weight:600}'
             . '#Menu-OpenNfse .opennfse-topnav-update{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;'
             . 'margin:0 2px;border-radius:50%;vertical-align:middle;background:var(--opennfse-nav-update);color:var(--opennfse-nav-on);cursor:pointer}'
             . '#Menu-OpenNfse .opennfse-topnav-update svg{display:block}'
@@ -111,7 +113,8 @@ final class AdminTopNav
      * Corpo do script (ES5). Copia li, link e submenu do Addons com cloneNode(false), para herdar as
      * classes e os atributos que o tema usa no dropdown; o ícone do Addons dá lugar ao ponto, e o que
      * vem depois do texto (a seta) é copiado. O link do topo leva à tela do estado (falhas, fila ou
-     * Dashboard); o ícone de versão leva às atualizações.
+     * Dashboard) pela primeira linha do submenu e pelo contador; o clique no item abre o submenu, como nos
+     * outros itens do tema. O ícone de versão leva às atualizações.
      */
     private const JS = <<<'JS'
 if (document.getElementById(cfg.id)) { return; }
@@ -123,12 +126,13 @@ var strip = function (el) { el.removeAttribute("id"); el.className = (el.classNa
 var item = li.cloneNode(false); strip(item);
 item.setAttribute("data-opennfse-nav", ""); item.setAttribute("data-opennfse-state", cfg.state);
 var a = addons.cloneNode(false); strip(a);
-a.id = cfg.id; a.removeAttribute("onclick"); a.setAttribute("href", cfg.href);
+a.id = cfg.id;
 a.setAttribute("title", cfg.label); a.setAttribute("aria-label", cfg.title + ": " + cfg.label);
 a.appendChild(document.createTextNode(cfg.title + " "));
 var dot = document.createElement("span"); dot.className = "opennfse-topnav-dot"; dot.setAttribute("aria-hidden", "true"); a.appendChild(dot);
 var badge = document.createElement("span"); badge.className = "opennfse-topnav-badge"; badge.setAttribute("aria-hidden", "true");
 badge.textContent = cfg.badge; if (!cfg.badge) { badge.hidden = true; } a.appendChild(badge);
+if (cfg.badge) { badge.style.cursor = "pointer"; badge.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); window.location.href = cfg.href; }); }
 if (cfg.update) {
   var up = document.createElement("span"); up.className = "opennfse-topnav-update"; up.setAttribute("title", cfg.update.label); up.setAttribute("aria-hidden", "true");
   up.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>';
@@ -144,6 +148,11 @@ var origUl = null;
 for (var c = li.firstElementChild; c; c = c.nextElementSibling) { if (c.tagName === "UL") { origUl = c; break; } }
 var ul = origUl ? origUl.cloneNode(false) : document.createElement("ul"); ul.removeAttribute("id");
 var sampleLi = origUl ? origUl.querySelector("li") : null;
+if (cfg.state !== "ok") {
+  var st = sampleLi ? sampleLi.cloneNode(false) : document.createElement("li"); strip(st);
+  var sx = document.createElement("a"); sx.id = cfg.id + "-estado"; sx.className = "opennfse-topnav-estado"; sx.setAttribute("href", cfg.href); sx.textContent = cfg.label;
+  st.appendChild(sx); ul.appendChild(st);
+}
 for (var k = 0; k < cfg.items.length; k++) {
   var it = cfg.items[k];
   var sl = sampleLi ? sampleLi.cloneNode(false) : document.createElement("li"); strip(sl);
