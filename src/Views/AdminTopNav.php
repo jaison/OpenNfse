@@ -29,6 +29,9 @@ final class AdminTopNav
         return '<style id="opennfse-topnav-style">'
             . 'li[data-opennfse-nav]{--opennfse-nav-ok:#2E9E5B;--opennfse-nav-warn:#F2B544;--opennfse-nav-warn-fg:#3D2600;'
             . '--opennfse-nav-danger:#C8302B;--opennfse-nav-on:#FFFFFF;--opennfse-nav-update:#1F6FB2}'
+            // O blend limita a largura dos itens do menu (110px) e corta o texto; o item precisa de espaço
+            // para o ponto, o contador e a seta de atualização.
+            . 'li[data-opennfse-nav]{max-width:none!important}'
             . '#Menu-OpenNfse .opennfse-topnav-dot{display:inline-block;width:9px;height:9px;margin:0 4px 0 0;border-radius:50%;'
             . 'vertical-align:middle;background:var(--opennfse-nav-ok);box-shadow:0 0 0 2px rgba(255,255,255,.55)}'
             . 'li[data-opennfse-state="warn"]>#Menu-OpenNfse .opennfse-topnav-dot{background:var(--opennfse-nav-warn)}'
