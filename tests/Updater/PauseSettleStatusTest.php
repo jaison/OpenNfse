@@ -19,9 +19,9 @@ final class PauseSettleStatusTest extends TestCase
     {
         $html = UpdaterController::pauseWaitingHtml(false);
 
-        $this->assertStringContainsString('Aguardando o processamento em andamento terminar.', $html);
+        $this->assertStringContainsString('Aguardando as operações iniciadas antes da pausa terminarem', $html);
         $this->assertStringContainsString('id="nfse-pause-countdown"', $html);
-        $this->assertStringContainsString('Atualizando em 10 s…', $html);
+        $this->assertStringContainsString('cerca de 30 s', $html);
         $this->assertStringContainsString('>Atualizar agora<', $html);
         $this->assertStringContainsString('href="addonmodules.php?module=OpenNfse&amp;action=updater"', $html);
         $this->assertStringContainsString('action=updaterSettleStatus', $html);
