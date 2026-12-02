@@ -1,12 +1,12 @@
 {
   "module": "OpenNfse",
-  "latest_version": "1.0.14",
+  "latest_version": "1.0.15",
   "release_date": "2026-12-02",
-  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.14",
-  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.14",
-  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.14/OpenNfse-1.0.14.zip",
-  "package_sha256": "9be6c2bc69092fab1feff52cc967a262cbdf822bab17a161ad7c7a982cc27ca6",
+  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.15",
+  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.15",
+  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.15/OpenNfse-1.0.15.zip",
+  "package_sha256": "5ff22284e06e45044f5d41fac57ef23e5b8197d7073b9ce34402455f36ba0090",
   "minimum_whmcs": "8.13.0",
   "minimum_php": "8.1",
-  "message": "Nova tentativa automática quando a SEFIN recusa a DPS com E0160 (situação no Simples Nacional), suporte ao CNPJ alfanumérico do emissor e do tomador (no leiaute da NT 009 Release 2) e correção na detecção de indisponibilidade da SEFIN. Inclui o suporte à NT 009 Release 2 da 1.0.13: em produção, a DPS passa sozinha para o novo leiaute em 07/12/2026 às 00:00 (horário de Brasília). Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.14.zip do release."
+  "message": "OpenNfse no menu principal do admin, com o estado da emissão e aviso de nova versão. Falha temporária da SEFIN na consulta (500, 502, 504, E999) não marca mais a nota como erro: a fila continua consultando sozinha. Relatório de falhas com uma linha por fatura. Inclui o suporte à NT 009 Release 2: em produção, a DPS passa sozinha para o novo leiaute em 07/12/2026 às 00:00 (horário de Brasília). Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.15.zip do release."
 }
