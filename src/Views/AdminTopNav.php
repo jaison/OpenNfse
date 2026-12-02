@@ -87,6 +87,7 @@ final class AdminTopNav
             $items[] = ['id' => self::ID . '-' . $key, 'href' => $tab['url'], 'label' => $tab['label']];
         }
 
+        $statusLabel = $label;
         $update = null;
         if (isset($menu['update']) && is_array($menu['update'])) {
             $update = [
@@ -103,6 +104,7 @@ final class AdminTopNav
             'state' => $state,
             'badge' => $state === 'ok' || $count === 0 ? '' : ($count > 999 ? '999+' : (string) $count),
             'label' => $label,
+            'statusLabel' => $statusLabel,
             'href' => (string) ($menu['href'] ?? AdminNav::TABS['dashboard']['url']),
             'items' => $items,
             'update' => $update,
@@ -150,7 +152,7 @@ var ul = origUl ? origUl.cloneNode(false) : document.createElement("ul"); ul.rem
 var sampleLi = origUl ? origUl.querySelector("li") : null;
 if (cfg.state !== "ok") {
   var st = sampleLi ? sampleLi.cloneNode(false) : document.createElement("li"); strip(st);
-  var sx = document.createElement("a"); sx.id = cfg.id + "-estado"; sx.className = "opennfse-topnav-estado"; sx.setAttribute("href", cfg.href); sx.textContent = cfg.label;
+  var sx = document.createElement("a"); sx.id = cfg.id + "-estado"; sx.className = "opennfse-topnav-estado"; sx.setAttribute("href", cfg.href); sx.textContent = cfg.statusLabel;
   st.appendChild(sx); ul.appendChild(st);
 }
 for (var k = 0; k < cfg.items.length; k++) {
