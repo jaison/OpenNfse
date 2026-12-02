@@ -135,7 +135,7 @@ final class AdminTopMenuHookTest extends TestCase
         ]);
 
         $this->assertSame('Tudo em dia · Nova versão disponível: 1.0.16', $cfg['label']);
-        $this->assertSame(['id' => 'Menu-OpenNfse-atualizacoes', 'href' => 'u', 'label' => 'Nova versão disponível: 1.0.16'], $cfg['items'][4]);
+        $this->assertSame(['id' => 'Menu-OpenNfse-atualizacoes', 'href' => 'u', 'label' => 'Atualizar para 1.0.16', 'title' => 'Nova versão disponível: 1.0.16'], $cfg['items'][4]);
         $this->assertSame(['label' => 'Nova versão disponível: 1.0.16', 'href' => 'u'], $cfg['update']);
     }
 
