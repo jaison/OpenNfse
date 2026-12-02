@@ -89,6 +89,8 @@ final class Capsule
         self::$schemaError = null;
         self::$getError = null;
         self::$schemaCalls = 0;
+        CapsuleQueryStub::$selectRaws = [];
+        CapsuleQueryStub::$whereRaws = [];
         if (class_exists(\OpenNfse\Repositories\LedgerCreditRepository::class)) {
             \OpenNfse\Repositories\LedgerCreditRepository::forgetColumnCache();
         }
@@ -144,6 +146,34 @@ final class CapsuleQueryStub
     }
 
     public function select(...$args): self
+    {
+        return $this;
+    }
+
+    /** @var array<string, array<int, array{0: string, 1: array}>> SQL e bindings recebidos por selectRaw(), por tabela */
+    public static array $selectRaws = [];
+
+    public function selectRaw(string $sql, array $bindings = []): self
+    {
+        self::$selectRaws[$this->table][] = [$sql, $bindings];
+        return $this;
+    }
+
+    public function join(...$args): self
+    {
+        return $this;
+    }
+
+    /** @var array<string, array<int, string>> SQL recebido por whereRaw(), por tabela */
+    public static array $whereRaws = [];
+
+    public function whereRaw(string $sql, array $bindings = []): self
+    {
+        self::$whereRaws[$this->table][] = $sql;
+        return $this;
+    }
+
+    public function distinct(): self
     {
         return $this;
     }

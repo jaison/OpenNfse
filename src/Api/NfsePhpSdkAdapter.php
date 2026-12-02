@@ -68,12 +68,16 @@ final class NfsePhpSdkAdapter implements SdkAdapterInterface
         $this->assertSdkAvailable();
 
         try {
-            $nfse = $this->makeSdk($sdkConfig);
-            $service = $nfse->contribuinte();
-            $nfseData = $service->consultar($chaveAcesso);
-            if ($nfseData === null) {
+            // Direto no cliente da SEFIN: o ContribuinteService::consultar() da SDK troca qualquer erro
+            // da API por null, e a consulta precisa saber se foi falha temporária (5xx, E999, rede).
+            $context = $this->makeContext($sdkConfig);
+            $response = (new \Nfse\Http\Client\SefinClient($context))->consultarNfse($chaveAcesso);
+            $gzipB64 = (string) ($response->nfseXmlGZipB64 ?? '');
+            if ($gzipB64 === '') {
                 return new ConsultarNfseResult(found: false, chaveAcesso: $chaveAcesso);
             }
+
+            $nfseData = (new \Nfse\Xml\NfseXmlParser())->parse((string) gzdecode((string) base64_decode($gzipB64)));
 
             $xml = null;
             if (property_exists($nfseData, 'nfseXml')) {
@@ -82,10 +86,23 @@ final class NfsePhpSdkAdapter implements SdkAdapterInterface
 
             return new ConsultarNfseResult(found: true, chaveAcesso: $chaveAcesso, nfseXml: $xml);
         } catch (\Nfse\Http\Exceptions\NfseApiException $e) {
-            return new ConsultarNfseResult(found: false, chaveAcesso: $chaveAcesso, errorMessage: $e->getMessage(), rawResponse: $e->getRawResponse());
+            return new ConsultarNfseResult(
+                found: false,
+                chaveAcesso: $chaveAcesso,
+                errorMessage: $e->getMessage(),
+                rawResponse: $e->getRawResponse(),
+                httpStatus: self::httpStatusFromCode((int) $e->getCode()),
+                apiError: true
+            );
         } catch (\Throwable $e) {
             return new ConsultarNfseResult(found: false, chaveAcesso: $chaveAcesso, errorMessage: $e->getMessage());
         }
+    }
+
+    /** Código da NfseApiException como status HTTP (100 a 599), ou null. */
+    public static function httpStatusFromCode(int $code): ?int
+    {
+        return $code >= 100 && $code <= 599 ? $code : null;
     }
 
     public function consultarDps(array $sdkConfig, string $idDps): ConsultarDpsResult
@@ -170,7 +187,8 @@ final class NfsePhpSdkAdapter implements SdkAdapterInterface
                     idDps: $idDps,
                     errorMessage: $e->getMessage(),
                     rawResponse: $e->getRawResponse(),
-                    idDpsConsultado: $forma
+                    idDpsConsultado: $forma,
+                    httpStatus: self::httpStatusFromCode((int) $e->getCode())
                 );
                 $texto = $e->getMessage() . ' ' . (string) $e->getRawResponse();
                 $temOutraForma = $i + 1 < count($formas);
@@ -289,6 +307,11 @@ final class NfsePhpSdkAdapter implements SdkAdapterInterface
 
     private function makeSdk(array $sdkConfig): \Nfse\Nfse
     {
+        return new \Nfse\Nfse($this->makeContext($sdkConfig));
+    }
+
+    private function makeContext(array $sdkConfig): \Nfse\Http\NfseContext
+    {
         $ambiente = $sdkConfig['ambiente'];
         $certificatePath = $sdkConfig['certificatePath'];
         $certificatePassword = $sdkConfig['certificatePassword'];
@@ -300,7 +323,7 @@ final class NfsePhpSdkAdapter implements SdkAdapterInterface
             codigoMunicipio: $sdkConfig['codigoMunicipio'] ?? null
         );
 
-        return new \Nfse\Nfse($context);
+        return $context;
     }
 
     private function assertSdkAvailable(): void

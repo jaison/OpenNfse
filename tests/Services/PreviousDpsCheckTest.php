@@ -187,6 +187,33 @@ final class PreviousDpsCheckTest extends TestCase
             'rede' => [new ConsultarDpsResult(found: false, idDps: self::ID_DPS, errorMessage: 'cURL error 28: Operation timed out')],
             'E2400 nas duas formas' => [new ConsultarDpsResult(found: false, idDps: self::ID_DPS, errorMessage: 'E2400 Identificador mal formado')],
             'sem chave' => [new ConsultarDpsResult(found: true, idDps: self::ID_DPS, chaveAcesso: null)],
+            '500 pelo código HTTP' => [new ConsultarDpsResult(
+                found: false,
+                idDps: self::ID_DPS,
+                errorMessage: 'Erro na requisição: Server error',
+                httpStatus: 500
+            )],
+            '500 no texto do Guzzle' => [new ConsultarDpsResult(
+                found: false,
+                idDps: self::ID_DPS,
+                errorMessage: 'Erro na requisição: Server error: `GET https://sefin.example/SefinNacional/dps/'
+                    . substr(self::ID_DPS, 3) . '` resulted in a `500 Internal Server Error` response'
+            )],
+            '502' => [new ConsultarDpsResult(found: false, idDps: self::ID_DPS, errorMessage: 'Server error', httpStatus: 502)],
+            '504' => [new ConsultarDpsResult(found: false, idDps: self::ID_DPS, errorMessage: 'Server error', httpStatus: 504)],
+            'E999' => [new ConsultarDpsResult(
+                found: false,
+                idDps: self::ID_DPS,
+                errorMessage: 'Erro na requisição',
+                rawResponse: '{"erros":[{"Codigo":"E999","Descricao":"Erro não catalogado"}]}'
+            )],
+            '500 com E2404 no corpo continua inconclusiva' => [new ConsultarDpsResult(
+                found: false,
+                idDps: self::ID_DPS,
+                errorMessage: 'Erro na requisição: Server error',
+                rawResponse: '{"erros":[{"Codigo":"E2404","Descricao":"x"}]}',
+                httpStatus: 500
+            )],
         ];
     }
 

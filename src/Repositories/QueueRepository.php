@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenNfse\Repositories;
 
+use OpenNfse\Services\AdminMenuStatus;
 use OpenNfse\Services\ClosedInvoiceQueuePolicy;
 use WHMCS\Database\Capsule;
 
@@ -111,6 +112,22 @@ final class QueueRepository
         }
 
         return ['counts' => $counts, 'oldest_pending' => $oldestPending];
+    }
+
+    /**
+     * Itens fora do fluxo normal para o status do menu do admin (regras em AdminMenuStatus::attentionSql),
+     * numa consulta só, restrita aos status em aberto pelo índice de status.
+     *
+     * @return array{retry: int, lookup: int, slow: int, stuck: int}
+     */
+    public function attentionCounts(int $now): array
+    {
+        $row = Capsule::table('mod_opennfse_queue')
+            ->selectRaw(AdminMenuStatus::attentionSql(), AdminMenuStatus::attentionBindings($now))
+            ->whereIn('status', AdminMenuStatus::ATTENTION_STATUSES)
+            ->first();
+
+        return AdminMenuStatus::attentionFromRow($row !== null ? (array) $row : []);
     }
 
     public function hasPendingOrRunning(int $invoiceId): bool

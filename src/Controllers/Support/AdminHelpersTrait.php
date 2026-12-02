@@ -455,6 +455,7 @@ trait AdminHelpersTrait
             'dps_leiaute' => ['Deixe em Automático, salvo se a SEFIN rejeitar a DPS com E1235 por leiaute.', 'O modo Automático segue a NT 009: leiaute novo em homologação desde 20/10/2026 e em produção a partir de 07/12/2026 00:00 (horário de Brasília). Force um leiaute só se a SEFIN rejeitar a DPS com E1235 por leiaute.'],
             'tomador_cpfcnpj_customfield_id' => 'ID do custom field do cliente que armazena CPF/CNPJ do tomador no WHMCS.',
             'client_area_notice_enabled' => 'Controla a exibição de um aviso fixo no topo da lista de NFS-e do cliente.',
+            'admin_top_menu' => ['Item OpenNfse no menu principal do admin, ao lado de Addons, só para quem tem acesso ao addon.', 'O ponto fica vermelho com falhas aguardando ação (relatório Falhas), amarelo com itens da fila aguardando nova tentativa, consulta ou destravamento, e verde com tudo em dia. Uma seta azul aparece quando há nova versão. O estado é atualizado a cada minuto.'],
             'client_area_notice_type' => 'Define o estilo visual do aviso mostrado na área do cliente.',
             'client_area_notice_message' => ['Mensagem exibida na lista de NFS-e do cliente.', 'HTML não é permitido. URLs informadas no texto podem ser exibidas como links clicáveis.'],
             'tomador_codigo_ibge_padrao' => 'Fallback para o código do município do tomador quando o cadastro do cliente não informar.',

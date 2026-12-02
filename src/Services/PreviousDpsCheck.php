@@ -78,10 +78,20 @@ final class PreviousDpsCheck
 
     /**
      * A SEFIN respondeu que a DPS não existe (e não um erro de formato, de rede ou de servidor).
+     * Falha temporária (HTTP 500/502/503/504, E999, timeout) nunca conta como "não encontrada",
+     * mesmo que o texto da resposta cite 404 ou E2404.
      */
     public static function isDpsNotFound(ConsultarDpsResult $result): bool
     {
         if ($result->found) {
+            return false;
+        }
+
+        $classifier = new QueueErrorClassifierService();
+        if ($classifier->temporaryLookupFailure($result->errorMessage, $result->rawResponse, $result->httpStatus) !== null) {
+            return false;
+        }
+        if ($result->httpStatus !== null && $result->httpStatus >= 500) {
             return false;
         }
 

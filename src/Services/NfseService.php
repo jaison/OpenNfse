@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenNfse\Services;
 
 use OpenNfse\Api\NfsePhpSdkAdapter;
+use OpenNfse\Api\SdkAdapterInterface;
 use OpenNfse\Exceptions\NfseModuleException;
 use OpenNfse\Helpers\CorrelationIdGenerator;
 use OpenNfse\Helpers\DocumentoFiscal;
@@ -23,11 +24,20 @@ final class NfseService
 {
     private const MAX_E2404_REEMIT_ATTEMPTS = 2;
 
+    public const LOG_CONSULTA_FALHA_TEMPORARIA = 'CONSULTA_FALHA_TEMPORARIA';
+
     private ?AutoEmailTrigger $emailTrigger;
 
-    public function __construct(?AutoEmailTrigger $emailTrigger = null)
+    /** Motivo da falha temporária da SEFIN na última consultarStatus() (ex.: "HTTP 500"), ou null. */
+    private ?string $consultaFalhaTemporaria = null;
+
+    /** Adaptador da consulta de status; null usa o NfsePhpSdkAdapter (os testes injetam um falso). */
+    private ?SdkAdapterInterface $consultaAdapter;
+
+    public function __construct(?AutoEmailTrigger $emailTrigger = null, ?SdkAdapterInterface $consultaAdapter = null)
     {
         $this->emailTrigger = $emailTrigger;
+        $this->consultaAdapter = $consultaAdapter;
     }
 
     public function emitir(int $invoiceId, ?string $correlationId = null, array $options = []): void
@@ -616,8 +626,19 @@ final class NfseService
         (new FiscalHistoryRepository())->ensureCancellationRecorded($notaAnterior, 'runtime');
     }
 
+    /**
+     * Motivo curto (ex.: "HTTP 500", "E999") quando a última consultarStatus() não teve resposta
+     * conclusiva porque a SEFIN falhou temporariamente. A nota ficou como estava; null quando a
+     * consulta respondeu (ou não chegou a consultar).
+     */
+    public function consultaFalhaTemporaria(): ?string
+    {
+        return $this->consultaFalhaTemporaria;
+    }
+
     public function consultarStatus(int $invoiceId, ?string $correlationId = null): void
     {
+        $this->consultaFalhaTemporaria = null;
         $this->ensureMigrated();
         $correlationId = $correlationId ?: CorrelationIdGenerator::generate($invoiceId);
 
@@ -674,7 +695,7 @@ final class NfseService
         $errorBefore = (string) ($nota['erro_api'] ?? '');
 
         $sdkConfig = $this->buildSdkConfig($config);
-        $adapter = new NfsePhpSdkAdapter();
+        $adapter = $this->consultaAdapter ?? new NfsePhpSdkAdapter();
 
         $chave = $nota['chave_acesso'] ?? null;
         if ($chave) {
@@ -725,19 +746,33 @@ final class NfseService
                     (new InvoiceHistoryService())->appendEmission($invoiceId, $numeroNf, (string) $chave);
                 }
             } elseif ($resp->errorMessage) {
-                if ($this->shouldRetryConsultaAfterServiceUnavailable($resp->errorMessage)) {
-                    $this->preserveStatusForPendingConsulta($notaRepo, $nota, $invoiceId);
-                } else {
-                    $errorMessage = $this->shouldKeepExistingErrorTimestamp($statusBefore, $errorBefore, $resp->errorMessage)
-                        ? $errorBefore
-                        : $resp->errorMessage;
-                    $notaRepo->upsert([
-                        'invoiceid' => $invoiceId,
-                        'userid' => (int) $nota['userid'],
-                        'status' => 'ERRO',
-                        'erro_api' => $errorMessage,
-                    ], ['touch_last_status_checked_at' => true]);
+                if ($this->handleTemporaryConsultaFailure(
+                    $notaRepo,
+                    $logRepo,
+                    $nota,
+                    $invoiceId,
+                    'nfse',
+                    $resp->errorMessage,
+                    $resp->rawResponse,
+                    $resp->httpStatus,
+                    $correlationId
+                )) {
+                    return;
                 }
+                if ($resp->apiError) {
+                    // Resposta conclusiva da SEFIN para a chave (ex.: 4xx): fica só no log CONSULTA_NFSE,
+                    // sem mudar a nota, como quando a SDK escondia esses erros da consulta por chave.
+                    return;
+                }
+                $errorMessage = $this->shouldKeepExistingErrorTimestamp($statusBefore, $errorBefore, $resp->errorMessage)
+                    ? $errorBefore
+                    : $resp->errorMessage;
+                $notaRepo->upsert([
+                    'invoiceid' => $invoiceId,
+                    'userid' => (int) $nota['userid'],
+                    'status' => 'ERRO',
+                    'erro_api' => $errorMessage,
+                ], ['touch_last_status_checked_at' => true]);
             }
             return;
         }
@@ -756,6 +791,7 @@ final class NfseService
                 'chaveAcesso' => $resp->chaveAcesso,
                 'erro' => $resp->errorMessage,
                 'idDpsConsultado' => $resp->idDpsConsultado,
+                'httpStatus' => $resp->httpStatus,
             ], JSON_UNESCAPED_UNICODE),
             $correlationId
         );
@@ -792,8 +828,18 @@ final class NfseService
                 );
             }
         } elseif ($resp->errorMessage) {
-            if ($this->shouldRetryConsultaAfterServiceUnavailable($resp->errorMessage)) {
-                $this->preserveStatusForPendingConsulta($notaRepo, $nota, $invoiceId);
+            if ($this->handleTemporaryConsultaFailure(
+                $notaRepo,
+                $logRepo,
+                $nota,
+                $invoiceId,
+                'dps',
+                $resp->errorMessage,
+                $resp->rawResponse,
+                $resp->httpStatus,
+                $correlationId
+            )) {
+                return;
             } elseif ($this->attemptE2404SameDpsReemit($notaRepo, $logRepo, $nota, $invoiceId, $notaId, $resp->errorMessage, $correlationId)) {
                 return;
             } else {
@@ -976,7 +1022,7 @@ final class NfseService
         }
 
         if ($resp->errorMessage) {
-            if ($this->shouldRetryConsultaAfterServiceUnavailable($resp->errorMessage)) {
+            if ((new QueueErrorClassifierService())->temporaryLookupFailure($resp->errorMessage, $resp->rawResponse, $resp->httpStatus) !== null) {
                 throw new NfseModuleException('A consulta da DPS ainda está indisponível no ambiente nacional. Tente novamente em alguns minutos.');
             }
 
@@ -1285,9 +1331,46 @@ final class NfseService
         return 0;
     }
 
-    private function shouldRetryConsultaAfterServiceUnavailable(?string $message): bool
-    {
-        return (new QueueErrorClassifierService())->isTransientApiOutage($message);
+    /**
+     * Consulta da DPS ou da NFS-e sem resposta conclusiva (HTTP 500/502/503/504, E999, timeout):
+     * a nota pode existir na SEFIN, então nada de ERRO. Mantém o status (ERRO antigo volta a
+     * PROCESSANDO), registra a falha e guarda o motivo para a fila e o botão de consulta.
+     *
+     * @return bool true quando a falha foi temporária e já foi tratada
+     */
+    private function handleTemporaryConsultaFailure(
+        NotaRepository $notaRepo,
+        LogRepository $logRepo,
+        array $nota,
+        int $invoiceId,
+        string $consulta,
+        ?string $errorMessage,
+        ?string $rawResponse,
+        ?int $httpStatus,
+        ?string $correlationId
+    ): bool {
+        $motivo = (new QueueErrorClassifierService())->temporaryLookupFailure($errorMessage, $rawResponse, $httpStatus);
+        if ($motivo === null) {
+            return false;
+        }
+
+        $this->consultaFalhaTemporaria = $motivo;
+        $this->preserveStatusForPendingConsulta($notaRepo, $nota, $invoiceId);
+        $logRepo->insert(
+            isset($nota['id']) ? (int) $nota['id'] : null,
+            self::LOG_CONSULTA_FALHA_TEMPORARIA,
+            json_encode([
+                'invoiceid' => $invoiceId,
+                'consulta' => $consulta,
+                'motivo' => $motivo,
+                'httpStatus' => $httpStatus,
+                'status_mantido' => (string) ($nota['status'] ?? ''),
+            ], JSON_UNESCAPED_UNICODE),
+            $errorMessage,
+            $correlationId
+        );
+
+        return true;
     }
 
     private function attemptE2404SameDpsReemit(
@@ -1486,17 +1569,22 @@ final class NfseService
         return (int) ltrim($digits, '0') ?: 0;
     }
 
+    /**
+     * Consulta sem resposta conclusiva: o status da nota fica como estava. Nota em ERRO (ou sem
+     * status) volta a PROCESSANDO e perde o erro antigo, que não descreve mais a situação; nos
+     * outros status, o erro_api (ex.: aviso de DPS a confirmar) fica como estava.
+     */
     private function preserveStatusForPendingConsulta(NotaRepository $notaRepo, array $nota, int $invoiceId): void
     {
         $status = trim((string) ($nota['status'] ?? ''));
         $update = [
             'invoiceid' => $invoiceId,
             'userid' => (int) ($nota['userid'] ?? 0),
-            'erro_api' => null,
         ];
 
         if ($status === '' || $status === 'ERRO') {
             $update['status'] = 'PROCESSANDO';
+            $update['erro_api'] = null;
         }
 
         $notaRepo->upsert($update, ['touch_last_status_checked_at' => true]);

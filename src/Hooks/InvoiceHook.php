@@ -162,6 +162,8 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
         $statusMsg = (string) ($_REQUEST['nfse_status'] ?? '');
         if ($statusMsg === 'done') {
             $html .= '<div class="successbox">Consulta de status executada.</div>';
+        } elseif ($statusMsg === 'temporary') {
+            $html .= '<div class="infobox">' . htmlspecialchars(\OpenNfse\Services\QueueStatePolicy::MANUAL_LOOKUP_TEMPORARY_MESSAGE, ENT_QUOTES, 'UTF-8') . '</div>';
         } elseif ($statusMsg === 'error') {
             $html .= '<div class="errorbox">Erro ao consultar status. Verifique os logs do módulo.</div>';
         }

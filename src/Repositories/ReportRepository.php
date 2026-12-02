@@ -283,9 +283,7 @@ final class ReportRepository
     {
         $limit = max(1, min(500, $limit));
 
-        $notaQ = Capsule::table('mod_opennfse_notas as n')
-            ->join('tblinvoices as i', 'i.id', '=', 'n.invoiceid')
-            ->join('tblclients as c', 'c.id', '=', 'n.userid')
+        $notaQ = $this->falhasNotaQuery()
             ->select([
                 'n.invoiceid',
                 'n.userid',
@@ -294,9 +292,7 @@ final class ReportRepository
                 'c.companyname',
                 'c.firstname',
                 'c.lastname',
-            ])
-            ->whereIn('n.status', ['ERRO', 'REJEITADA'])
-            ->whereRaw(ClosedInvoiceQueuePolicy::pendingFailureSql('n.invoiceid', 'n'));
+            ]);
 
         $this->applyClientFilter($notaQ, (string) ($filters['cliente'] ?? ''), 'c');
         $this->applyDateFilter($notaQ, (string) ($filters['data_inicial'] ?? ''), (string) ($filters['data_final'] ?? ''), 'n.updated_at');
@@ -306,9 +302,7 @@ final class ReportRepository
             $notas[] = (array) $r;
         }
 
-        $queueQ = Capsule::table('mod_opennfse_queue as q')
-            ->join('tblinvoices as i', 'i.id', '=', 'q.invoiceid')
-            ->join('tblclients as c', 'c.id', '=', 'i.userid')
+        $queueQ = $this->falhasQueueQuery()
             ->select([
                 'q.invoiceid',
                 'i.userid',
@@ -317,9 +311,7 @@ final class ReportRepository
                 'c.companyname',
                 'c.firstname',
                 'c.lastname',
-            ])
-            ->where('q.status', 'ERROR')
-            ->whereRaw(ClosedInvoiceQueuePolicy::pendingFailureSql('q.invoiceid'));
+            ]);
 
         $this->applyClientFilter($queueQ, (string) ($filters['cliente'] ?? ''), 'c');
         $this->applyDateFilter($queueQ, (string) ($filters['data_inicial'] ?? ''), (string) ($filters['data_final'] ?? ''), 'q.updated_at');
@@ -329,17 +321,129 @@ final class ReportRepository
             $queues[] = (array) $r;
         }
 
-        $all = array_merge($notas, $queues);
-        usort($all, static function (array $a, array $b): int {
-            $da = (string) ($a['data'] ?? '');
-            $db = (string) ($b['data'] ?? '');
-            if ($da === $db) {
-                return 0;
+        return self::falhasPorFatura($notas, $queues, $limit);
+    }
+
+    /**
+     * Total de falhas do relatório Falhas, sem filtro: mesmas consultas de listFalhas() (falhasNotaQuery e
+     * falhasQueueQuery) e a mesma regra de uma falha por fatura (countFalhasPorFatura). Busca só os IDs
+     * distintos das faturas, pelos índices de status.
+     */
+    public function countFalhas(): int
+    {
+        $notaIds = [];
+        foreach ($this->falhasNotaQuery()->select(['n.invoiceid'])->distinct()->get() as $r) {
+            $notaIds[] = (int) (((array) $r)['invoiceid'] ?? 0);
+        }
+
+        $queueIds = [];
+        foreach ($this->falhasQueueQuery()->select(['q.invoiceid'])->distinct()->get() as $r) {
+            $queueIds[] = (int) (((array) $r)['invoiceid'] ?? 0);
+        }
+
+        return self::countFalhasPorFatura($notaIds, $queueIds);
+    }
+
+    /**
+     * Contagem com a regra de falhasPorFatura(): nota e item da fila da mesma fatura são uma falha só;
+     * linha sem fatura (ID <= 0) conta sozinha.
+     *
+     * @param array<int, int> $notaInvoiceIds
+     * @param array<int, int> $queueInvoiceIds
+     */
+    public static function countFalhasPorFatura(array $notaInvoiceIds, array $queueInvoiceIds): int
+    {
+        $porFatura = [];
+        $semFatura = 0;
+        foreach (array_merge($notaInvoiceIds, $queueInvoiceIds) as $invoiceId) {
+            $invoiceId = (int) $invoiceId;
+            if ($invoiceId <= 0) {
+                $semFatura++;
+                continue;
             }
-            return $da < $db ? 1 : -1;
+            $porFatura[$invoiceId] = true;
+        }
+
+        return count($porFatura) + $semFatura;
+    }
+
+    /** Notas do relatório Falhas: ERRO/REJEITADA pendentes (ClosedInvoiceQueuePolicy::pendingFailureSql). */
+    private function falhasNotaQuery()
+    {
+        return Capsule::table('mod_opennfse_notas as n')
+            ->join('tblinvoices as i', 'i.id', '=', 'n.invoiceid')
+            ->join('tblclients as c', 'c.id', '=', 'n.userid')
+            ->whereIn('n.status', ['ERRO', 'REJEITADA'])
+            ->whereRaw(ClosedInvoiceQueuePolicy::pendingFailureSql('n.invoiceid', 'n'));
+    }
+
+    /** Itens da fila do relatório Falhas: ERROR pendentes (ClosedInvoiceQueuePolicy::pendingFailureSql). */
+    private function falhasQueueQuery()
+    {
+        return Capsule::table('mod_opennfse_queue as q')
+            ->join('tblinvoices as i', 'i.id', '=', 'q.invoiceid')
+            ->join('tblclients as c', 'c.id', '=', 'i.userid')
+            ->where('q.status', 'ERROR')
+            ->whereRaw(ClosedInvoiceQueuePolicy::pendingFailureSql('q.invoiceid'));
+    }
+
+    /**
+     * Uma linha por fatura nas falhas: a nota em ERRO/REJEITADA e o item da fila em ERROR da mesma
+     * fatura são a mesma falha. Fica a linha da nota (o erro dela, ou o da fila quando o da nota
+     * está vazio) com a data mais recente das duas; sem nota, o item da fila mais recente.
+     * Ordena por data decrescente e aplica o limite depois de juntar.
+     *
+     * @param array<int, array> $notas linhas da nota (invoiceid, data, erro, ...)
+     * @param array<int, array> $queues linhas da fila (invoiceid, data, erro, ...)
+     * @return array<int, array>
+     */
+    public static function falhasPorFatura(array $notas, array $queues, int $limit): array
+    {
+        // Fila: o item mais recente de cada fatura.
+        $filaPorFatura = [];
+        $semFatura = [];
+        foreach ($queues as $row) {
+            $invoiceId = (int) ($row['invoiceid'] ?? 0);
+            if ($invoiceId <= 0) {
+                $semFatura[] = $row;
+                continue;
+            }
+            if (!isset($filaPorFatura[$invoiceId]) || self::isMaisRecente($row, $filaPorFatura[$invoiceId])) {
+                $filaPorFatura[$invoiceId] = $row;
+            }
+        }
+
+        // Nota (uma linha por fatura): substitui o item da fila da mesma fatura.
+        $porFatura = $filaPorFatura;
+        foreach ($notas as $row) {
+            $invoiceId = (int) ($row['invoiceid'] ?? 0);
+            if ($invoiceId <= 0) {
+                $semFatura[] = $row;
+                continue;
+            }
+            $fila = $filaPorFatura[$invoiceId] ?? null;
+            if ($fila !== null) {
+                if (trim((string) ($row['erro'] ?? '')) === '') {
+                    $row['erro'] = $fila['erro'] ?? null;
+                }
+                if (self::isMaisRecente($fila, $row)) {
+                    $row['data'] = $fila['data'] ?? null;
+                }
+            }
+            $porFatura[$invoiceId] = $row;
+        }
+
+        $all = array_merge(array_values($porFatura), $semFatura);
+        usort($all, static function (array $a, array $b): int {
+            return strcmp((string) ($b['data'] ?? ''), (string) ($a['data'] ?? ''));
         });
 
-        return array_slice($all, 0, $limit);
+        return array_slice($all, 0, max(1, $limit));
+    }
+
+    private static function isMaisRecente(array $a, array $b): bool
+    {
+        return (string) ($a['data'] ?? '') > (string) ($b['data'] ?? '');
     }
 
     public function dashboardThisMonth(): array
@@ -938,17 +1042,8 @@ final class ReportRepository
             $fila[] = (array) $r;
         }
 
-        $all = array_merge($notas, $fila);
-        usort($all, static function (array $a, array $b): int {
-            $da = (string) ($a['data'] ?? '');
-            $db = (string) ($b['data'] ?? '');
-            if ($da === $db) {
-                return 0;
-            }
-            return $da < $db ? 1 : -1;
-        });
-
-        return array_slice($all, 0, max(1, min(20, $limit)));
+        // Nota e item da fila da mesma fatura são a mesma falha: uma linha por fatura, como em listFalhas().
+        return self::falhasPorFatura($notas, $fila, max(1, min(20, $limit)));
     }
 
     /**

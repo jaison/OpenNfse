@@ -30,6 +30,22 @@ final class QueueStatePolicy
     public const TEMPORARY_REJECTION_RETRY_DELAYS = [300, 600, 1200, 1800];
 
     /**
+     * Tempo máximo de falhas temporárias seguidas da SEFIN na consulta de um item em WAIT_STATUS
+     * (HTTP 5xx, E999, timeout). Passado esse tempo, o item vai para ERROR; a nota fica como estava.
+     */
+    public const LOOKUP_FAILURE_LIMIT_SECONDS = 86400;
+
+    public const LOOKUP_FAILURE_LIMIT_MESSAGE = 'A SEFIN não respondeu à consulta da nota nas últimas 24 horas. '
+        . 'Clique em Consultar status para tentar de novo.';
+
+    /** Aviso do botão Consultar status quando a SEFIN falhou temporariamente. */
+    public const MANUAL_LOOKUP_TEMPORARY_MESSAGE = 'A SEFIN falhou temporariamente ao responder à consulta. '
+        . 'O status da nota não foi alterado. Tente consultar de novo em alguns minutos.';
+
+    /** Trecho do last_error que guarda o início das falhas seguidas (formato d/m/Y H:i:s). */
+    private const LOOKUP_FAILURE_SINCE_MARK = 'falhas seguidas desde ';
+
+    /**
      * Segundos de espera até a próxima tentativa depois de uma rejeição temporária da SEFIN,
      * ou null quando as tentativas acabaram e a rejeição fica como erro final.
      *
@@ -43,6 +59,57 @@ final class QueueStatePolicy
         }
 
         return self::TEMPORARY_REJECTION_RETRY_DELAYS[$index];
+    }
+
+    /**
+     * last_error do item em WAIT_STATUS depois de uma falha temporária da SEFIN na consulta.
+     * Guarda o início das falhas seguidas, lido de volta por lookupFailureSince().
+     */
+    public static function lookupFailureMessage(string $motivo, int $since): string
+    {
+        return sprintf(
+            'A SEFIN falhou temporariamente ao responder à consulta da nota (%s). O status da nota não mudou; '
+            . 'a consulta será repetida automaticamente (%s%s).',
+            $motivo,
+            self::LOOKUP_FAILURE_SINCE_MARK,
+            date('d/m/Y H:i:s', $since)
+        );
+    }
+
+    /**
+     * Início das falhas temporárias seguidas, lido do last_error anterior do item, ou null quando a
+     * consulta anterior não foi uma falha temporária (qualquer outro resultado zera a contagem).
+     */
+    public static function lookupFailureSince(?string $lastError): ?int
+    {
+        $pattern = '/' . preg_quote(self::LOOKUP_FAILURE_SINCE_MARK, '/') . '(\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2})/';
+        if (preg_match($pattern, (string) $lastError, $m) !== 1) {
+            return null;
+        }
+
+        $date = \DateTime::createFromFormat('!d/m/Y H:i:s', $m[1]);
+
+        return $date !== false ? $date->getTimestamp() : null;
+    }
+
+    /**
+     * Padrão LIKE do last_error de item em WAIT_STATUS com falhas temporárias seguidas da consulta
+     * (o trecho gravado por lookupFailureMessage()). Usado pelo status do menu do admin.
+     */
+    public static function lookupFailureLikePattern(): string
+    {
+        return '%' . self::LOOKUP_FAILURE_SINCE_MARK . '%';
+    }
+
+    public static function isLookupFailureLimitReached(int $since, int $now): bool
+    {
+        return ($now - $since) >= self::LOOKUP_FAILURE_LIMIT_SECONDS;
+    }
+
+    /** Mensagem do item que passou do limite, com o motivo da última falha para diagnóstico. */
+    public static function lookupFailureLimitMessage(string $motivo): string
+    {
+        return self::LOOKUP_FAILURE_LIMIT_MESSAGE . ' Última falha: ' . $motivo . '.';
     }
 
     /**

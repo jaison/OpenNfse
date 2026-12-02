@@ -429,13 +429,16 @@ final class NotasController
 
         $return = (string) ($_REQUEST['return'] ?? '');
         try {
-            (new NfseService())->consultarStatus($invoiceId);
+            $nfseService = new NfseService();
+            $nfseService->consultarStatus($invoiceId);
+            // SEFIN com falha temporária (5xx, E999, timeout): a nota não mudou e o admin tenta de novo.
+            $temporaria = $nfseService->consultaFalhaTemporaria() !== null;
 
             if ($return === 'emitidas') {
-                $this->redirectRelatorioEmitidas(['msg' => 'status_done'], true);
+                $this->redirectRelatorioEmitidas(['msg' => $temporaria ? 'status_temporary' : 'status_done'], true);
             }
 
-            $this->redirectInvoice($invoiceId, ['nfse_status' => 'done']);
+            $this->redirectInvoice($invoiceId, ['nfse_status' => $temporaria ? 'temporary' : 'done']);
         } catch (\Throwable $e) {
             if ($return === 'emitidas') {
                 $this->redirectRelatorioEmitidas(['msg' => 'status_error'], true);
