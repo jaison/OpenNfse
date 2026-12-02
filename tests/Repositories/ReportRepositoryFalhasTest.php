@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace OpenNfse\Tests\Repositories;
 
 use OpenNfse\Repositories\ReportRepository;
+use OpenNfse\Services\ClosedInvoiceQueuePolicy;
 use PHPUnit\Framework\TestCase;
+use WHMCS\Database\Capsule;
+use WHMCS\Database\CapsuleQueryStub;
 
 /**
  * Relatório de falhas (e feed de erros do painel): nota em ERRO/REJEITADA e item da fila em ERROR
@@ -86,5 +89,51 @@ final class ReportRepositoryFalhasTest extends TestCase
 
         $all = ReportRepository::falhasPorFatura($notas, $queues, 200);
         $this->assertSame([1, 2, 4, 3], array_column($all, 'invoiceid'));
+    }
+
+    protected function tearDown(): void
+    {
+        Capsule::reset();
+    }
+
+    public function testCountMatchesOneRowPerInvoiceOfTheReport(): void
+    {
+        $notas = [
+            ['invoiceid' => 1, 'data' => '2026-12-05 10:00:00'],
+            ['invoiceid' => 2, 'data' => '2026-12-04 10:00:00'],
+            ['invoiceid' => 2, 'data' => '2026-12-03 10:00:00'],
+        ];
+        $queues = [
+            ['invoiceid' => 1, 'data' => '2026-12-05 10:00:01'],
+            ['invoiceid' => 4, 'data' => '2026-12-03 10:00:00'],
+            ['invoiceid' => 4, 'data' => '2026-12-02 10:00:00'],
+        ];
+
+        $count = ReportRepository::countFalhasPorFatura(array_column($notas, 'invoiceid'), array_column($queues, 'invoiceid'));
+
+        $this->assertSame(3, $count);
+        $this->assertSame(count(ReportRepository::falhasPorFatura($notas, $queues, 500)), $count);
+    }
+
+    public function testCountWithoutInvoiceCountsEachRow(): void
+    {
+        $this->assertSame(2, ReportRepository::countFalhasPorFatura([0], [0]));
+        $this->assertSame(0, ReportRepository::countFalhasPorFatura([], []));
+    }
+
+    public function testCountFalhasUsesTheReportQueries(): void
+    {
+        Capsule::$rows['mod_opennfse_notas as n'] = [(object) ['invoiceid' => 10], (object) ['invoiceid' => 11]];
+        Capsule::$rows['mod_opennfse_queue as q'] = [(object) ['invoiceid' => 11], (object) ['invoiceid' => 12]];
+
+        $this->assertSame(3, (new ReportRepository())->countFalhas());
+        $this->assertSame(
+            [ClosedInvoiceQueuePolicy::pendingFailureSql('n.invoiceid', 'n')],
+            CapsuleQueryStub::$whereRaws['mod_opennfse_notas as n']
+        );
+        $this->assertSame(
+            [ClosedInvoiceQueuePolicy::pendingFailureSql('q.invoiceid')],
+            CapsuleQueryStub::$whereRaws['mod_opennfse_queue as q']
+        );
     }
 }

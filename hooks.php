@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use OpenNfse\Hooks\AdminTopMenuHook;
 use OpenNfse\Module;
 use OpenNfse\Repositories\LogRepository;
 use OpenNfse\Updater\HookGate;
@@ -39,6 +40,30 @@ add_hook('AdminAreaHeadOutput', 1, static function (array $vars) {
         return $titleStyle;
     }
     return '<link rel="stylesheet" type="text/css" href="' . htmlspecialchars($base . '/modules/addons/OpenNfse/assets/nfse-ui.css', ENT_QUOTES, 'UTF-8') . '?v=38" />' . $titleStyle;
+});
+
+// Item "OpenNfse" no menu principal do admin, com o estado da emissão (AdminTopMenuHook).
+// Sem sessão de admin, com a opção desligada ou sem acesso ao addon, não imprime nada.
+add_hook('AdminAreaHeadOutput', 2, static function (array $vars) {
+    try {
+        if (!isset($_SESSION) || !is_array($_SESSION)) {
+            return '';
+        }
+        return AdminTopMenuHook::instance()->head($vars, $_SESSION, $_GET);
+    } catch (Throwable $e) {
+        return '';
+    }
+});
+
+add_hook('AdminAreaFooterOutput', 1, static function (array $vars) {
+    try {
+        if (!isset($_SESSION) || !is_array($_SESSION)) {
+            return '';
+        }
+        return AdminTopMenuHook::instance()->footer($vars, $_SESSION, $_GET);
+    } catch (Throwable $e) {
+        return '';
+    }
 });
 
 add_hook('InvoicePaid', 1, static function (array $vars) {

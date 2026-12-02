@@ -92,6 +92,15 @@ final class QueueStatePolicy
         return $date !== false ? $date->getTimestamp() : null;
     }
 
+    /**
+     * Padrão LIKE do last_error de item em WAIT_STATUS com falhas temporárias seguidas da consulta
+     * (o trecho gravado por lookupFailureMessage()). Usado pelo status do menu do admin.
+     */
+    public static function lookupFailureLikePattern(): string
+    {
+        return '%' . self::LOOKUP_FAILURE_SINCE_MARK . '%';
+    }
+
     public static function isLookupFailureLimitReached(int $since, int $now): bool
     {
         return ($now - $since) >= self::LOOKUP_FAILURE_LIMIT_SECONDS;

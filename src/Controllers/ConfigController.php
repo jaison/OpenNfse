@@ -17,6 +17,7 @@ use OpenNfse\Repositories\ReportRepository;
 use OpenNfse\Repositories\ServiceNbsCatalogRepository;
 use OpenNfse\Repositories\WhmcsInvoiceRepository;
 use OpenNfse\Repositories\WhmcsPaymentGatewayRepository;
+use OpenNfse\Services\AdminMenuService;
 use OpenNfse\Services\CryptoService;
 use OpenNfse\Services\DpsLayoutService;
 use OpenNfse\Services\EmissionPolicyService;
@@ -374,6 +375,14 @@ final class ConfigController
             'success' => 'Sucesso',
         ], (string) ($config['client_area_notice_type'] ?? 'warning'));
         $this->renderTextareaRow('client_area_notice_message', 'Mensagem do aviso', (string) ($config['client_area_notice_message'] ?? $this->getDefaultClientAreaNoticeMessage()));
+        $this->renderConfigFormTableEnd();
+        $this->renderConfigSectionEnd();
+        $this->renderConfigSectionStart('Menu do admin', 'Atalho do OpenNfse no menu principal do admin, com o estado da emissão.');
+        $this->renderConfigFormTableStart();
+        $this->renderSelectRow(AdminMenuService::CONFIG_KEY, 'Mostrar o OpenNfse no menu principal do admin', [
+            '1' => 'Sim',
+            '0' => 'Não',
+        ], AdminMenuService::isEnabled($config) ? '1' : '0');
         $this->renderConfigFormTableEnd();
         $this->renderConfigSectionEnd();
         $gatewayActions = '';
@@ -883,6 +892,7 @@ $queueWaitInterval = (string) ($_POST['queue_wait_status_interval_seconds'] ?? '
         // O select fica desabilitado (e não é enviado) fora do modo custom field: mantém o valor salvo.
         $tomadorBairroFieldId = trim((string) ($_POST['tomador_bairro_customfield_id'] ?? (string) ($existingConfig['tomador_bairro_customfield_id'] ?? '')));
         $clientAreaNoticeEnabled = (string) ($_POST['client_area_notice_enabled'] ?? '1');
+        $adminTopMenu = (string) ($_POST[AdminMenuService::CONFIG_KEY] ?? '1') === '0' ? 0 : 1;
         $clientAreaNoticeType = trim((string) ($_POST['client_area_notice_type'] ?? 'warning'));
         $clientAreaNoticeMessage = trim((string) ($_POST['client_area_notice_message'] ?? ''));
         $nfseGatewayEnabled = $_POST['nfse_gateway_enabled'] ?? [];
@@ -1104,6 +1114,7 @@ $errors[] = 'Opção inválida para envio automático de e-mail da NFS-e.';
             'aliquota_iss' => $aliquotaIss !== '' ? str_replace(',', '.', $aliquotaIss) : '0',
             'tomador_cpfcnpj_customfield_id' => (int) $tomadorFieldId,
             'client_area_notice_enabled' => (int) $clientAreaNoticeEnabled,
+            AdminMenuService::CONFIG_KEY => $adminTopMenu,
             'client_area_notice_type' => $clientAreaNoticeType,
             'client_area_notice_message' => $clientAreaNoticeMessage,
             'serie_dps' => $serieDps,
