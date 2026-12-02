@@ -32,7 +32,7 @@ final class AdminTopNav
             // O blend limita a largura dos itens do menu (110px) e corta o texto; o item precisa de espaço
             // para o ponto, o contador e a seta de atualização.
             . 'li[data-opennfse-nav]{max-width:none!important}'
-            . '#Menu-OpenNfse .opennfse-topnav-dot{display:inline-block;width:9px;height:9px;margin:0 4px 0 0;border-radius:50%;'
+            . '#Menu-OpenNfse .opennfse-topnav-dot{display:inline-block;width:9px;height:9px;margin:0 0 0 2px;border-radius:50%;'
             . 'vertical-align:middle;background:var(--opennfse-nav-ok);box-shadow:0 0 0 2px rgba(255,255,255,.55)}'
             . 'li[data-opennfse-state="warn"]>#Menu-OpenNfse .opennfse-topnav-dot{background:var(--opennfse-nav-warn)}'
             . 'li[data-opennfse-state="danger"]>#Menu-OpenNfse .opennfse-topnav-dot{background:var(--opennfse-nav-danger)}'
@@ -122,8 +122,8 @@ item.setAttribute("data-opennfse-nav", ""); item.setAttribute("data-opennfse-sta
 var a = addons.cloneNode(false); strip(a);
 a.id = cfg.id; a.removeAttribute("onclick"); a.setAttribute("href", cfg.href);
 a.setAttribute("title", cfg.label); a.setAttribute("aria-label", cfg.title + ": " + cfg.label);
+a.appendChild(document.createTextNode(cfg.title + " "));
 var dot = document.createElement("span"); dot.className = "opennfse-topnav-dot"; dot.setAttribute("aria-hidden", "true"); a.appendChild(dot);
-a.appendChild(document.createTextNode(" " + cfg.title + " "));
 var badge = document.createElement("span"); badge.className = "opennfse-topnav-badge"; badge.setAttribute("aria-hidden", "true");
 badge.textContent = cfg.badge; if (!cfg.badge) { badge.hidden = true; } a.appendChild(badge);
 if (cfg.update) {
