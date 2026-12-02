@@ -109,4 +109,17 @@ final class NfsePhpSdkAdapterConsultaDpsTest extends TestCase
         self::assertTrue(NfsePhpSdkAdapter::isErroFormatoIdDps('Identificador não encontrado', 404));
         self::assertFalse(NfsePhpSdkAdapter::isErroFormatoIdDps('Service Unavailable', 503));
     }
+
+    public function testFormasDoIdComCnpjAlfanumerico(): void
+    {
+        // Emissor 12.ABC.345/01DE-35 (exemplo oficial da Receita), série 1, DPS 7.
+        $corpo = '3550308212ABC34501DE3500001000000000000007';
+
+        self::assertSame([$corpo, 'DPS' . $corpo], NfsePhpSdkAdapter::formasIdDps('DPS' . $corpo));
+        self::assertSame([$corpo, 'DPS' . $corpo], NfsePhpSdkAdapter::formasIdDps($corpo));
+        self::assertSame([$corpo, 'DPS' . $corpo], NfsePhpSdkAdapter::formasIdDps(' dps' . strtolower($corpo) . ' '));
+        // Letra fora da inscrição ou com tipo 1 (CPF) não é Id de DPS.
+        $tipoCpf = '3550308112ABC34501DE3500001000000000000007';
+        self::assertSame([$tipoCpf], NfsePhpSdkAdapter::formasIdDps($tipoCpf));
+    }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenNfse\Services;
 
 use OpenNfse\Exceptions\NfseModuleException;
+use OpenNfse\Helpers\DocumentoFiscal;
 
 final class DanfseLocalPdfGenerator
 {
@@ -192,14 +193,7 @@ final class DanfseLocalPdfGenerator
 
     private function formatCnpjCpf(string $value): string
     {
-        $value = preg_replace('/\D/', '', $value);
-        if (strlen($value) === 14) {
-            return substr($value, 0, 2) . '.' . substr($value, 2, 3) . '.' . substr($value, 5, 3) . '/' . substr($value, 8, 4) . '-' . substr($value, 12, 2);
-        }
-        if (strlen($value) === 11) {
-            return substr($value, 0, 3) . '.' . substr($value, 3, 3) . '.' . substr($value, 6, 3) . '-' . substr($value, 9, 2);
-        }
-        return $value;
+        return DocumentoFiscal::formatar(DocumentoFiscal::normalizar($value));
     }
 
     private function formatCep(string $value): string

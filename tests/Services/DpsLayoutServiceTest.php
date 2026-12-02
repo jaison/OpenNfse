@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenNfse\Tests\Services;
 
+use OpenNfse\Exceptions\NfseValidationException;
 use OpenNfse\Services\DpsLayoutService;
 use PHPUnit\Framework\TestCase;
 
@@ -226,5 +227,27 @@ final class DpsLayoutServiceTest extends TestCase
         $hint = DpsLayoutService::layoutRejectionHint($inesperado, DpsLayoutService::LAYOUT_NT009);
         $this->assertNotNull($hint);
         $this->assertStringContainsString('espera o leiaute Pré-NT 009', $hint);
+    }
+
+    public function testCnpjAlfanumericoSoNoLeiauteNt009(): void
+    {
+        self::assertTrue(DpsLayoutService::aceitaCnpjAlfanumerico(DpsLayoutService::LAYOUT_NT009));
+        self::assertFalse(DpsLayoutService::aceitaCnpjAlfanumerico(DpsLayoutService::LAYOUT_PRE_NT009));
+
+        // NT 009: passa com letras no emissor e no tomador.
+        DpsLayoutService::assertCnpjAlfanumericoAceito(DpsLayoutService::LAYOUT_NT009, 'AB1CD2EF000170', '12ABC34501DE35');
+        // Leiaute anterior: numérico e CPF passam.
+        DpsLayoutService::assertCnpjAlfanumericoAceito(DpsLayoutService::LAYOUT_PRE_NT009, '12345678000195', '12345678909');
+        DpsLayoutService::assertCnpjAlfanumericoAceito(DpsLayoutService::LAYOUT_PRE_NT009, '12345678000195');
+
+        foreach ([['AB1CD2EF000170', '', 'do emissor'], ['12345678000195', '12.abc.345/01de-35', 'do tomador']] as [$emissor, $tomador, $quem]) {
+            try {
+                DpsLayoutService::assertCnpjAlfanumericoAceito(DpsLayoutService::LAYOUT_PRE_NT009, $emissor, $tomador);
+                self::fail('Esperava bloqueio ' . $quem);
+            } catch (NfseValidationException $e) {
+                self::assertStringContainsString('O CNPJ alfanumérico ' . $quem . ' só é aceito no leiaute da NT 009 (pacote 20261124)', $e->getMessage());
+                self::assertStringContainsString('(pacote 20260209)', $e->getMessage());
+            }
+        }
     }
 }

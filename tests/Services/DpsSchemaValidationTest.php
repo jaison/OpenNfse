@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenNfse\Tests\Services;
 
+use OpenNfse\Exceptions\NfseValidationException;
 use OpenNfse\Helpers\BrasiliaTime;
 use OpenNfse\Services\DpsBuilderService;
 use OpenNfse\Services\DpsLayoutService;
@@ -347,5 +348,135 @@ final class DpsSchemaValidationTest extends TestCase
         $xml = (new \Nfse\Xml\DpsXmlBuilder(DpsLayoutService::SCHEMA_PRE_NT009))->build($semFin);
         self::assertMatchesRegularExpression('#<xDescServ>[^<]*</xDescServ><cNBS>115031000</cNBS>#', $xml);
         self::assertValidAgainst($xml, DpsLayoutService::SCHEMA_PRE_NT009);
+    }
+
+    // CNPJ alfanumérico (IN RFB 2.229/2024). Documentos fictícios: o exemplo
+    // oficial da Receita e um com DV calculado.
+    private const CNPJ_ALFA_TOMADOR = '12ABC34501DE35';
+    private const CNPJ_ALFA_EMISSOR = 'AB1CD2EF000170';
+
+    public function testTomadorComCnpjAlfanumericoValidaNoPacoteNt009(): void
+    {
+        [$cliente] = self::tomadores()['PJ com endereço'];
+        $dps = $this->build($this->config(DpsLayoutService::MODE_NT009), $cliente, '12.abc.345/01de-35');
+
+        self::assertSame(DpsLayoutService::SCHEMA_NT009, DpsLayoutService::schemaForDps($dps));
+        $xml = self::xmlFor($dps);
+        self::assertStringContainsString('<toma><CNPJ>' . self::CNPJ_ALFA_TOMADOR . '</CNPJ>', $xml);
+        self::assertValidAgainst($xml, DpsLayoutService::SCHEMA_NT009);
+    }
+
+    public function testEmissorComCnpjAlfanumericoGeraIdDpsEValidaNoPacoteNt009(): void
+    {
+        [$cliente, $doc] = self::tomadores()['PJ com endereço'];
+        $config = $this->config(DpsLayoutService::MODE_NT009, ['cnpj_emissor' => 'ab.1cd.2ef/0001-70']);
+        $dps = $this->build($config, $cliente, $doc);
+
+        $idEsperado = 'DPS3550308' . '2' . self::CNPJ_ALFA_EMISSOR . '00001' . '000000000000007';
+        self::assertSame($idEsperado, $dps->infDps->id);
+        self::assertSame(45, strlen($idEsperado));
+        $xml = self::xmlFor($dps);
+        self::assertStringContainsString('Id="' . $idEsperado . '"', $xml);
+        self::assertStringContainsString('<prest><CNPJ>' . self::CNPJ_ALFA_EMISSOR . '</CNPJ>', $xml);
+        self::assertValidAgainst($xml, DpsLayoutService::SCHEMA_NT009);
+    }
+
+    /**
+     * O pacote 20260209 tem TSCNPJ = [0-9]{14} e TSIdDPS = DPS[0-9]{42}; o
+     * 20261124 aceita [0-9A-Z]{14} e 2[0-9A-Z]{14} na inscrição do Id.
+     */
+    public function testPacoteAnteriorRecusaCnpjAlfanumerico(): void
+    {
+        [$cliente, $doc] = self::tomadores()['PJ com endereço'];
+        $xml = self::xmlFor($this->build($this->config(DpsLayoutService::MODE_PRE_NT009), $cliente, $doc));
+        self::assertValidAgainst($xml, DpsLayoutService::SCHEMA_PRE_NT009);
+
+        $comTomadorAlfa = str_replace('<CNPJ>' . $doc . '</CNPJ>', '<CNPJ>' . self::CNPJ_ALFA_TOMADOR . '</CNPJ>', $xml);
+        self::assertNotSame($xml, $comTomadorAlfa);
+        self::assertNotSame([], self::schemaErrors($comTomadorAlfa, DpsLayoutService::SCHEMA_PRE_NT009));
+
+        $comIdAlfa = (string) preg_replace('/Id="DPS(\d{7})2\d{14}/', 'Id="DPS${1}2' . self::CNPJ_ALFA_EMISSOR, $xml);
+        self::assertNotSame($xml, $comIdAlfa);
+        self::assertNotSame([], self::schemaErrors($comIdAlfa, DpsLayoutService::SCHEMA_PRE_NT009));
+    }
+
+    /** @return array<string, array{0: array, 1: string, 2: string}> config extra, documento do tomador, quem */
+    public static function cnpjAlfanumericoNoLeiauteAnterior(): array
+    {
+        return [
+            'tomador' => [[], '12.ABC.345/01DE-35', 'do tomador'],
+            'emissor' => [['cnpj_emissor' => 'AB1CD2EF000170'], '11222333000181', 'do emissor'],
+        ];
+    }
+
+    /**
+     * @dataProvider cnpjAlfanumericoNoLeiauteAnterior
+     */
+    public function testLeiauteAnteriorBloqueiaCnpjAlfanumerico(array $extra, string $doc, string $quem): void
+    {
+        [$cliente] = self::tomadores()['PJ com endereço'];
+
+        try {
+            $this->build($this->config(DpsLayoutService::MODE_PRE_NT009, $extra), $cliente, $doc);
+            self::fail('Esperava o bloqueio do CNPJ alfanumérico no pacote 20260209.');
+        } catch (NfseValidationException $e) {
+            self::assertStringContainsString('O CNPJ alfanumérico ' . $quem . ' só é aceito no leiaute da NT 009', $e->getMessage());
+            self::assertStringContainsString('07/12/2026', $e->getMessage());
+        }
+    }
+
+    public function testCnpjAlfanumericoEmProducaoSoDepoisDaVirada(): void
+    {
+        [$cliente] = self::tomadores()['PJ com endereço'];
+        $config = $this->config(DpsLayoutService::MODE_AUTO, ['environment' => 'producao']);
+
+        try {
+            $this->build($config, $cliente, self::CNPJ_ALFA_TOMADOR, self::at('2026-12-06T23:59:59-03:00'));
+            self::fail('Esperava o bloqueio antes de 07/12/2026.');
+        } catch (NfseValidationException $e) {
+            self::assertStringContainsString('CNPJ alfanumérico do tomador', $e->getMessage());
+        }
+
+        $depois = $this->build($config, $cliente, self::CNPJ_ALFA_TOMADOR, self::at('2026-12-07T00:00:00-03:00'));
+        self::assertValidAgainst(self::xmlFor($depois), DpsLayoutService::SCHEMA_NT009);
+    }
+
+    public function testCnpjAlfanumericoComDvErradoNaoVira(): void
+    {
+        [$cliente] = self::tomadores()['PJ com endereço'];
+
+        $this->expectException(NfseValidationException::class);
+        $this->expectExceptionMessage('CNPJ alfanumérico do tomador inválido (dígito verificador não confere).');
+        $this->build($this->config(DpsLayoutService::MODE_NT009), $cliente, '12ABC34501DE36');
+    }
+
+    public function testEmissorComCnpjAlfanumericoComDvErradoNaoVira(): void
+    {
+        [$cliente, $doc] = self::tomadores()['PJ com endereço'];
+
+        $this->expectException(NfseValidationException::class);
+        $this->expectExceptionMessage('CNPJ alfanumérico do emissor inválido (dígito verificador não confere).');
+        $this->build($this->config(DpsLayoutService::MODE_NT009, ['cnpj_emissor' => 'AB1CD2EF000171']), $cliente, $doc);
+    }
+
+    /**
+     * CPF e CNPJ numérico com máscara saem como antes (só os números) e o Id
+     * da DPS não muda.
+     *
+     * @dataProvider leiautes
+     */
+    public function testDocumentosNumericosComMascaraContinuamIguais(string $modo, string $pacote): void
+    {
+        [$cliente] = self::tomadores()['PJ com endereço'];
+        $config = $this->config($modo, ['cnpj_emissor' => '12.345.678/0001-95']);
+        $dps = $this->build($config, $cliente, '11.222.333/0001-81');
+
+        self::assertSame('DPS3550308212345678000195' . '00001' . '000000000000007', $dps->infDps->id);
+        $xml = self::xmlFor($dps);
+        self::assertStringContainsString('<toma><CNPJ>11222333000181</CNPJ>', $xml);
+        self::assertValidAgainst($xml, $pacote);
+
+        $pf = $this->build($this->config($modo), self::tomadores()['PF sem endereço'][0], '123.456.789-09');
+        self::assertStringContainsString('<toma><CPF>12345678909</CPF>', self::xmlFor($pf));
     }
 }

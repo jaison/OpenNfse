@@ -43,4 +43,39 @@ final class EmissionPreValidationServiceTest extends TestCase
             }
         }
     }
+
+    private static function mensagemPreventiva(array $config): string
+    {
+        try {
+            (new EmissionPreValidationService())->validate($config, [], [], []);
+        } catch (NfseValidationException $e) {
+            return $e->getMessage();
+        }
+        self::fail('Esperava a validação preventiva geral.');
+    }
+
+    public function testCnpjDoEmissor(): void
+    {
+        $numerico = self::mensagemPreventiva(['cnpj_emissor' => '12.345.678/0001-95']);
+        self::assertStringNotContainsString('CNPJ do emissor inválido', $numerico);
+        self::assertStringNotContainsString('alfanumérico', $numerico);
+
+        self::assertStringContainsString('CNPJ do emissor inválido', self::mensagemPreventiva(['cnpj_emissor' => '1234567800019']));
+        self::assertStringContainsString('CNPJ do emissor inválido', self::mensagemPreventiva(['cnpj_emissor' => '12345678909']));
+
+        $alfa = self::mensagemPreventiva(['cnpj_emissor' => '12.abc.345/01de-35', 'dps_leiaute' => 'nt009']);
+        self::assertStringNotContainsString('CNPJ do emissor inválido', $alfa);
+        self::assertStringNotContainsString('alfanumérico', $alfa);
+
+        self::assertStringContainsString(
+            'CNPJ alfanumérico do emissor inválido (dígito verificador não confere)',
+            self::mensagemPreventiva(['cnpj_emissor' => '12ABC34501DE36', 'dps_leiaute' => 'nt009'])
+        );
+    }
+
+    public function testCnpjAlfanumericoDoEmissorNoLeiauteAnterior(): void
+    {
+        $msg = self::mensagemPreventiva(['cnpj_emissor' => '12ABC34501DE35', 'dps_leiaute' => 'pre_nt009']);
+        self::assertStringContainsString('O CNPJ alfanumérico do emissor só é aceito no leiaute da NT 009', $msg);
+    }
 }

@@ -108,7 +108,7 @@ final class DuplicateDpsRecovery
         $serie = '';
         $numero = '';
         // idDPS: "DPS" + município (7) + tipo de inscrição (1) + inscrição (14) + série (5) + número (15).
-        if (preg_match('/^DPS\d{7}\d\d{14}(\d{5})(\d{15})$/', $idDps, $m) === 1) {
+        if (preg_match('/^DPS\d{7}\d[0-9A-Z]{14}(\d{5})(\d{15})$/', $idDps, $m) === 1) {
             $serie = (string) (int) $m[1];
             $numero = (string) (int) $m[2];
         }

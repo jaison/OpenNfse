@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenNfse\Repositories;
 
+use OpenNfse\Helpers\DocumentoFiscal;
 use WHMCS\Database\Capsule;
 
 final class ApiAuditRepository
@@ -36,7 +37,7 @@ final class ApiAuditRepository
         $now = date('Y-m-d H:i:s');
         $payload = [
             'environment' => $environment,
-            'cnpj_consulta' => $this->nullableDigits($data['cnpj_consulta'] ?? null),
+            'cnpj_consulta' => $this->nullableDocumento($data['cnpj_consulta'] ?? null),
             'ultimo_nsu' => max(0, (int) ($data['ultimo_nsu'] ?? 0)),
             'maior_nsu' => isset($data['maior_nsu']) && $data['maior_nsu'] !== null ? max(0, (int) $data['maior_nsu']) : null,
             'ultimo_sync_em' => $this->nullableString($data['ultimo_sync_em'] ?? null),
@@ -178,10 +179,10 @@ final class ApiAuditRepository
         return $value !== '' ? $value : null;
     }
 
-    private function nullableDigits($value): ?string
+    private function nullableDocumento($value): ?string
     {
-        $digits = preg_replace('/\D+/', '', (string) $value);
-        return $digits !== '' ? $digits : null;
+        $documento = DocumentoFiscal::normalizar((string) $value);
+        return $documento !== '' ? $documento : null;
     }
 
     private function nullableDate($value): ?string

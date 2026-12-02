@@ -43,6 +43,16 @@ final class QueueRepository
      */
     public function activeStatus(int $invoiceId): ?string
     {
+        $row = $this->activeItem($invoiceId);
+
+        return $row !== null ? (string) $row['status'] : null;
+    }
+
+    /**
+     * Item ativo da fatura (PENDING, RUNNING ou WAIT_STATUS), ou null se não houver.
+     */
+    public function activeItem(int $invoiceId): ?array
+    {
         $row = Capsule::table('mod_opennfse_queue')
             ->where('invoiceid', $invoiceId)
             ->whereIn('status', ['PENDING', 'RUNNING', 'WAIT_STATUS'])
@@ -53,9 +63,10 @@ final class QueueRepository
             return null;
         }
 
-        $status = (string) (is_array($row) ? ($row['status'] ?? '') : ($row->status ?? ''));
+        $row = (array) $row;
+        $status = (string) ($row['status'] ?? '');
 
-        return in_array($status, ['PENDING', 'RUNNING', 'WAIT_STATUS'], true) ? $status : null;
+        return in_array($status, ['PENDING', 'RUNNING', 'WAIT_STATUS'], true) ? $row : null;
     }
 
     /**
@@ -161,9 +172,19 @@ final class QueueRepository
         return true;
     }
 
+    /**
+     * PENDING com next_check_at no futuro está esperando a próxima tentativa (rejeição temporária
+     * da SEFIN) e fica de fora até o horário. Os demais PENDING (next_check_at nulo) seguem como antes.
+     */
     public function claimNext(int $limit): array
     {
-        return $this->claimNextByStatus('PENDING', $limit, true);
+        $now = date('Y-m-d H:i:s');
+
+        return $this->claimNextByStatus('PENDING', $limit, true, [
+            static function ($q) use ($now) {
+                $q->whereNull('next_check_at')->orWhere('next_check_at', '<=', $now);
+            },
+        ]);
     }
 
     public function claimNextStatus(int $limit): array
@@ -211,6 +232,8 @@ final class QueueRepository
             ];
             if ($incrementAttempts) {
                 $update['tentativas'] = Capsule::raw('tentativas + 1');
+                // O agendamento da espera já foi cumprido; não fica como "próxima" no item em RUNNING/ERROR.
+                $update['next_check_at'] = null;
             }
 
             $updated = Capsule::table('mod_opennfse_queue')
@@ -278,14 +301,26 @@ final class QueueRepository
         ]);
     }
 
-    public function markRetry(int $id, string $error): void
+    /**
+     * Volta o item para PENDING. Com $delaySeconds, o claim só pega o item depois desse tempo
+     * (next_check_at); sem ele, a nova tentativa pode ser no próximo ciclo.
+     *
+     * @return string|null o next_check_at gravado
+     */
+    public function markRetry(int $id, string $error, ?int $delaySeconds = null): ?string
     {
-        $now = date('Y-m-d H:i:s');
+        $now = time();
+        $nextCheckAt = $delaySeconds !== null && $delaySeconds > 0
+            ? date('Y-m-d H:i:s', $now + $delaySeconds)
+            : null;
         Capsule::table('mod_opennfse_queue')->where('id', $id)->update([
             'status' => 'PENDING',
-            'updated_at' => $now,
+            'updated_at' => date('Y-m-d H:i:s', $now),
             'last_error' => $error,
+            'next_check_at' => $nextCheckAt,
         ]);
+
+        return $nextCheckAt;
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenNfse\Controllers;
 
 use OpenNfse\Exceptions\NfseModuleException;
+use OpenNfse\Helpers\DocumentoFiscal;
 use OpenNfse\Helpers\WebRoot;
 use OpenNfse\Module;
 use OpenNfse\Repositories\ConfigRepository;
@@ -844,7 +845,8 @@ final class ConfigController
         $activeConfigTab = trim((string) ($_POST['active_config_tab'] ?? 'ambiente'));
         $certificatePath = (string) ($_POST['certificate_path'] ?? '');
         $certificatePassword = (string) ($_POST['certificate_password'] ?? '');
-        $cnpjEmissor = (string) ($_POST['cnpj_emissor'] ?? '');
+        // Sem máscara e em maiúsculas (CNPJ alfanumérico); o numérico fica só com os números.
+        $cnpjEmissor = DocumentoFiscal::normalizar((string) ($_POST['cnpj_emissor'] ?? ''));
         $prestadorInformarIm = (string) ($_POST['prestador_informar_im'] ?? '1');
         $inscricaoMunicipal = (string) ($_POST['inscricao_municipal'] ?? '');
         $codigoIbge = (string) ($_POST['codigo_ibge'] ?? '');

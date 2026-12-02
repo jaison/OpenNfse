@@ -7,6 +7,7 @@ namespace OpenNfse\Services;
 use OpenNfse\Api\NfsePhpSdkAdapter;
 use OpenNfse\Exceptions\NfseModuleException;
 use OpenNfse\Helpers\CorrelationIdGenerator;
+use OpenNfse\Helpers\DocumentoFiscal;
 use OpenNfse\Helpers\NfseXmlExtractor;
 use OpenNfse\Module;
 use OpenNfse\Repositories\ConfigRepository;
@@ -382,7 +383,7 @@ final class NfseService
 
         $idAnterior = trim((string) $nota['id_dps']);
         $numeroAnterior = $this->extractDpsSequenceNumber($idAnterior);
-        if ($numeroAnterior === null || preg_match('/^(?:DPS)?\d{42}$/', $idAnterior) !== 1) {
+        if ($numeroAnterior === null || preg_match('/^(?:DPS)?' . DocumentoFiscal::ID_DPS_CORPO_REGEX . '$/', $idAnterior) !== 1) {
             // ID fora do padrão não pode existir na SEFIN.
             return true;
         }
@@ -844,8 +845,8 @@ final class NfseService
             throw new NfseModuleException('Chave de acesso não encontrada para cancelamento.');
         }
 
-        $cnpjAutor = preg_replace('/\D/', '', (string) ($config['cnpj_emissor'] ?? ''));
-        if (!$cnpjAutor || strlen($cnpjAutor) !== 14) {
+        $cnpjAutor = DocumentoFiscal::normalizar((string) ($config['cnpj_emissor'] ?? ''));
+        if (!DocumentoFiscal::ehCnpj($cnpjAutor)) {
             throw new NfseModuleException('CNPJ do emissor inválido para cancelamento.');
         }
 
@@ -1042,8 +1043,8 @@ final class NfseService
             throw new NfseModuleException('Código do motivo de cancelamento inválido.');
         }
 
-        $cnpjAutor = preg_replace('/\D/', '', (string) ($config['cnpj_emissor'] ?? ''));
-        if (!$cnpjAutor || strlen($cnpjAutor) !== 14) {
+        $cnpjAutor = DocumentoFiscal::normalizar((string) ($config['cnpj_emissor'] ?? ''));
+        if (!DocumentoFiscal::ehCnpj($cnpjAutor)) {
             throw new NfseModuleException('CNPJ do emissor inválido para cancelamento.');
         }
 
