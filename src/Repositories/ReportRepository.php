@@ -329,17 +329,66 @@ final class ReportRepository
             $queues[] = (array) $r;
         }
 
-        $all = array_merge($notas, $queues);
-        usort($all, static function (array $a, array $b): int {
-            $da = (string) ($a['data'] ?? '');
-            $db = (string) ($b['data'] ?? '');
-            if ($da === $db) {
-                return 0;
+        return self::falhasPorFatura($notas, $queues, $limit);
+    }
+
+    /**
+     * Uma linha por fatura nas falhas: a nota em ERRO/REJEITADA e o item da fila em ERROR da mesma
+     * fatura são a mesma falha. Fica a linha da nota (o erro dela, ou o da fila quando o da nota
+     * está vazio) com a data mais recente das duas; sem nota, o item da fila mais recente.
+     * Ordena por data decrescente e aplica o limite depois de juntar.
+     *
+     * @param array<int, array> $notas linhas da nota (invoiceid, data, erro, ...)
+     * @param array<int, array> $queues linhas da fila (invoiceid, data, erro, ...)
+     * @return array<int, array>
+     */
+    public static function falhasPorFatura(array $notas, array $queues, int $limit): array
+    {
+        // Fila: o item mais recente de cada fatura.
+        $filaPorFatura = [];
+        $semFatura = [];
+        foreach ($queues as $row) {
+            $invoiceId = (int) ($row['invoiceid'] ?? 0);
+            if ($invoiceId <= 0) {
+                $semFatura[] = $row;
+                continue;
             }
-            return $da < $db ? 1 : -1;
+            if (!isset($filaPorFatura[$invoiceId]) || self::isMaisRecente($row, $filaPorFatura[$invoiceId])) {
+                $filaPorFatura[$invoiceId] = $row;
+            }
+        }
+
+        // Nota (uma linha por fatura): substitui o item da fila da mesma fatura.
+        $porFatura = $filaPorFatura;
+        foreach ($notas as $row) {
+            $invoiceId = (int) ($row['invoiceid'] ?? 0);
+            if ($invoiceId <= 0) {
+                $semFatura[] = $row;
+                continue;
+            }
+            $fila = $filaPorFatura[$invoiceId] ?? null;
+            if ($fila !== null) {
+                if (trim((string) ($row['erro'] ?? '')) === '') {
+                    $row['erro'] = $fila['erro'] ?? null;
+                }
+                if (self::isMaisRecente($fila, $row)) {
+                    $row['data'] = $fila['data'] ?? null;
+                }
+            }
+            $porFatura[$invoiceId] = $row;
+        }
+
+        $all = array_merge(array_values($porFatura), $semFatura);
+        usort($all, static function (array $a, array $b): int {
+            return strcmp((string) ($b['data'] ?? ''), (string) ($a['data'] ?? ''));
         });
 
-        return array_slice($all, 0, $limit);
+        return array_slice($all, 0, max(1, $limit));
+    }
+
+    private static function isMaisRecente(array $a, array $b): bool
+    {
+        return (string) ($a['data'] ?? '') > (string) ($b['data'] ?? '');
     }
 
     public function dashboardThisMonth(): array
@@ -938,17 +987,8 @@ final class ReportRepository
             $fila[] = (array) $r;
         }
 
-        $all = array_merge($notas, $fila);
-        usort($all, static function (array $a, array $b): int {
-            $da = (string) ($a['data'] ?? '');
-            $db = (string) ($b['data'] ?? '');
-            if ($da === $db) {
-                return 0;
-            }
-            return $da < $db ? 1 : -1;
-        });
-
-        return array_slice($all, 0, max(1, min(20, $limit)));
+        // Nota e item da fila da mesma fatura são a mesma falha: uma linha por fatura, como em listFalhas().
+        return self::falhasPorFatura($notas, $fila, max(1, min(20, $limit)));
     }
 
     /**
