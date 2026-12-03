@@ -76,12 +76,10 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
 
         $queueStatus = null;
         $queueNextCheckAt = null;
-        $queueLastError = null;
         try {
             $activeQueueItem = (new QueueRepository())->activeItem($invoiceId);
             $queueStatus = $activeQueueItem !== null ? (string) $activeQueueItem['status'] : null;
             $queueNextCheckAt = $activeQueueItem !== null ? ($activeQueueItem['next_check_at'] ?? null) : null;
-            $queueLastError = $activeQueueItem !== null ? ($activeQueueItem['last_error'] ?? null) : null;
         } catch (\Throwable $e) {
             $queueStatus = null;
         }
@@ -198,10 +196,7 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
         } elseif ($reemitMsg === 'queue_active') {
             $html .= '<div class="errorbox">Já existe um item ativo na fila para esta invoice. Use a fila para acompanhar ou reprocessar o item atual.</div>';
         } elseif ($reemitMsg === 'error') {
-            $reemitDetail = trim((string) ($_REQUEST['nfse_reemit_detail'] ?? ''));
-            $html .= '<div class="errorbox">' . ($reemitDetail !== ''
-                ? htmlspecialchars($reemitDetail, ENT_QUOTES, 'UTF-8')
-                : 'Erro ao solicitar reemissão. Verifique os logs do módulo e o histórico da invoice.') . '</div>';
+            $html .= '<div class="errorbox">Erro ao solicitar reemissão. Verifique os logs do módulo e o histórico da invoice.</div>';
         }
         $primaryActions = '';
         if ($gatewayEnabled && ($isPaid || ($isUnpaid && $allowManualUnpaid && (string) ($config['queue_enabled'] ?? '0') === '1')) && !$isCreditPayment) {
@@ -249,13 +244,7 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
         }
         $html .= '</div>';
 
-        $queuedView = InvoiceQueueStatusView::forQueue(
-            $queueStatus,
-            $statusAtual,
-            $queueNextCheckAt !== null ? (string) $queueNextCheckAt : null,
-            null,
-            $queueLastError !== null ? (string) $queueLastError : null
-        );
+        $queuedView = InvoiceQueueStatusView::forQueue($queueStatus, $statusAtual, $queueNextCheckAt !== null ? (string) $queueNextCheckAt : null);
         if ($queuedView !== null) {
             $html .= '<div class="nfse-mt-10"><div><strong>NFS-e:</strong> <strong class="nfse-status-queued">'
                 . htmlspecialchars($queuedView['label'], ENT_QUOTES, 'UTF-8') . '</strong> <span>('

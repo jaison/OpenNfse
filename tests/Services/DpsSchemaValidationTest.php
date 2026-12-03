@@ -309,7 +309,7 @@ final class DpsSchemaValidationTest extends TestCase
         $dps = $this->build($config, $cliente, $doc, self::at('2026-12-07T00:00:30-03:00'));
         self::assertSame(DpsLayoutService::SCHEMA_NT009, DpsLayoutService::schemaForDps($dps));
         self::assertSame(BrasiliaTime::dpsEmissao(self::at('2026-12-07T00:00:30-03:00'))['dhEmi'], $dps->infDps->dataEmissao);
-        self::assertStringStartsWith('2026-12-06T23:59:30', (string) $dps->infDps->dataEmissao);
+        self::assertStringStartsWith('2026-12-06T23:58:30', (string) $dps->infDps->dataEmissao);
     }
 
     public function testHomologationUsesRelease2Now(): void

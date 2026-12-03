@@ -87,11 +87,10 @@ final class AdminMenuStatusTest extends TestCase
         $bindings = AdminMenuStatus::attentionBindings($now);
 
         $this->assertSame('2026-12-02 10:00:00', $bindings[0], 'retry: next_check_at no futuro');
-        $this->assertSame(QueueStatePolicy::paymentWaitLikePattern(), $bindings[1], 'retry: sem a espera depois do pagamento');
+        $this->assertSame(QueueStatePolicy::lookupFailureLikePattern(), $bindings[1]);
         $this->assertSame(QueueStatePolicy::lookupFailureLikePattern(), $bindings[2]);
-        $this->assertSame(QueueStatePolicy::lookupFailureLikePattern(), $bindings[3]);
-        $this->assertSame(AdminMenuStatus::WAIT_STATUS_SLOW_CHECKS, $bindings[4]);
-        $this->assertSame(date('Y-m-d H:i:s', $now - QueueStatePolicy::RUNNING_STALE_SECONDS), $bindings[5]);
+        $this->assertSame(AdminMenuStatus::WAIT_STATUS_SLOW_CHECKS, $bindings[3]);
+        $this->assertSame(date('Y-m-d H:i:s', $now - QueueStatePolicy::RUNNING_STALE_SECONDS), $bindings[4]);
         $this->assertSame(substr_count(AdminMenuStatus::attentionSql(), '?'), count($bindings));
     }
 

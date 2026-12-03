@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace OpenNfse\Services;
 
 use OpenNfse\Exceptions\NfseModuleException;
-use OpenNfse\Exceptions\PaymentWaitException;
 use OpenNfse\Helpers\CorrelationIdGenerator;
 use OpenNfse\Migrations\Migrator;
 use OpenNfse\Repositories\ConfigRepository;
@@ -24,24 +23,13 @@ final class QueueService
         $correlationId = CorrelationIdGenerator::generate($invoiceId);
         $repo = new QueueRepository();
 
-        // Fatura paga há pouco: o item só é pego depois da espera, para o dhEmi não ficar antes do pagamento.
-        $releaseAt = $this->paymentReleaseAt($invoiceId);
-        $nextCheckAt = $releaseAt !== null ? date('Y-m-d H:i:s', $releaseAt) : null;
-
         // Mesmo lock da emissão: evita dois itens ativos para a fatura em pedidos simultâneos.
         $lock = new InvoiceLockService();
         if (!$lock->acquire($invoiceId)) {
             throw new NfseModuleException(InvoiceLockService::BUSY_MESSAGE);
         }
         try {
-            $created = $repo->enqueue(
-                $invoiceId,
-                $correlationId,
-                $allowUnpaid,
-                $origem,
-                $nextCheckAt,
-                $releaseAt !== null ? QueueStatePolicy::paymentWaitMessage($releaseAt) : null
-            );
+            $created = $repo->enqueue($invoiceId, $correlationId, $allowUnpaid, $origem);
         } finally {
             $lock->release($invoiceId);
         }
@@ -58,23 +46,8 @@ final class QueueService
             return false;
         }
 
-        $context = ['invoiceid' => $invoiceId];
-        if ($nextCheckAt !== null) {
-            $context['liberada_em'] = $nextCheckAt;
-        }
-        $logRepo->insert(null, $tipoLog, json_encode($context, JSON_UNESCAPED_UNICODE), null, $correlationId);
+        $logRepo->insert(null, $tipoLog, json_encode(['invoiceid' => $invoiceId], JSON_UNESCAPED_UNICODE), null, $correlationId);
         return true;
-    }
-
-    /** Horário de liberação da emissão de uma fatura paga há pouco (QueueStatePolicy::paymentWaitUntil), ou null. */
-    private function paymentReleaseAt(int $invoiceId): ?int
-    {
-        try {
-            return QueueStatePolicy::paymentWaitUntil((new WhmcsInvoiceRepository())->getInvoice($invoiceId));
-        } catch (\Throwable $e) {
-            // Sem a fatura, o item entra como antes; o processamento confere de novo.
-            return null;
-        }
     }
 
     public function processBatch(int $limit = 10): void
@@ -250,13 +223,6 @@ if (empty($config)) {
                 }
 
                 $invoice = $invoiceRepo->getInvoice($invoiceId);
-                // Fatura paga há menos de ESPERA_APOS_PAGAMENTO_SECONDS (item da geração ou manual):
-                // volta para PENDING até a liberação, sem gastar tentativa, e a fila segue.
-                $releaseAt = QueueStatePolicy::paymentWaitUntil($invoice);
-                if ($releaseAt !== null) {
-                    $this->deferUntilAfterPayment($queueRepo, $logRepo, $job, $releaseAt, (string) ($invoice['datepaid'] ?? ''), $correlationId);
-                    continue;
-                }
                 // Item da geração com a fatura ainda Unpaid: reavalia a política com os dados atuais
                 // (gatilho, grupo, custom field e gateway podem ter mudado desde o enfileiramento).
                 if (EmissionPolicyService::queueItemNeedsGeradaRecheck($job, $invoice)) {
@@ -377,10 +343,6 @@ if (empty($config)) {
                 if ($mustWaitBeforeNextEmission || $queueRepo->hasInFlightSequentialJob()) {
                     break;
                 }
-            } catch (PaymentWaitException $e) {
-                // A fatura foi paga entre a checagem acima e a emissão: adia como na checagem.
-                $this->deferUntilAfterPayment($queueRepo, $logRepo, $job, $e->releaseAt(), $e->datePaid(), $correlationId);
-                continue;
             } catch (\Throwable $e) {
                 $msg = $e->getMessage();
                 if (!$errorClassifier->isRetryable($e) || $tentativas >= self::MAX_TENTATIVAS) {
@@ -394,41 +356,6 @@ if (empty($config)) {
                 break;
             }
         }
-    }
-
-    /**
-     * Devolve o item para PENDING até o fim da espera depois do pagamento, sem gastar tentativa
-     * (QueueRepository::deferUntil desfaz o incremento do claim). O claim só pega o item de novo
-     * a partir de $releaseAt.
-     */
-    private function deferUntilAfterPayment(
-        QueueRepository $queueRepo,
-        LogRepository $logRepo,
-        array $job,
-        int $releaseAt,
-        string $datePaid,
-        string $correlationId
-    ): void {
-        $id = (int) ($job['id'] ?? 0);
-        $liberadaEm = date('Y-m-d H:i:s', $releaseAt);
-        $message = QueueStatePolicy::paymentWaitMessage($releaseAt);
-        $previousLastAttempt = isset($job['ultima_tentativa']) ? (string) $job['ultima_tentativa'] : null;
-        if (!$queueRepo->deferUntil($id, $liberadaEm, $message, $previousLastAttempt)) {
-            return;
-        }
-
-        $logRepo->insert(
-            null,
-            'QUEUE_AGUARDA_POS_PAGAMENTO',
-            json_encode([
-                'queue_id' => $id,
-                'invoiceid' => (int) ($job['invoiceid'] ?? 0),
-                'datepaid' => $datePaid,
-                'liberada_em' => $liberadaEm,
-            ], JSON_UNESCAPED_UNICODE),
-            $message,
-            $correlationId
-        );
     }
 
     /**
@@ -545,11 +472,7 @@ if (empty($config)) {
                     $logRepo->insert(null, 'QUEUE_ERROR', json_encode(['queue_id' => $id, 'invoiceid' => $invoiceId], JSON_UNESCAPED_UNICODE), $err !== '' ? $err : ('Status final: ' . $status), $correlationId);
                 }
             } catch (\Throwable $e) {
-                // Reenvio da mesma DPS (E2404 ou API fora) recusado pela espera depois do pagamento:
-                // a consulta é repetida quando a emissão estiver liberada.
-                if ($e instanceof PaymentWaitException) {
-                    $queueRepo->touchWaitStatus($id, max(30, $e->releaseAt() - time()), $e->getMessage());
-                } elseif ($errorClassifier->isRetryable($e)) {
+                if ($errorClassifier->isRetryable($e)) {
                     $queueRepo->touchWaitStatus($id, $nextInterval, $e->getMessage());
                 } else {
                     $queueRepo->markError($id, $e->getMessage());

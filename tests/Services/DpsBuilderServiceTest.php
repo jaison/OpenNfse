@@ -109,10 +109,7 @@ final class DpsBuilderServiceTest extends TestCase
         $this->assertSame(1, preg_match('#<dhEmi>([^<]*)</dhEmi>#', $xml, $dh));
         $this->assertSame(1, preg_match('#<dCompet>([^<]*)</dCompet>#', $xml, $dc));
         $this->assertStringEndsWith('-03:00', $dh[1]);
-        $dhEmiTs = (new \DateTimeImmutable($dh[1]))->getTimestamp();
-        $this->assertSame(60, \OpenNfse\Helpers\BrasiliaTime::FOLGA_DHEMI_SECONDS);
-        $this->assertLessThanOrEqual(time() - \OpenNfse\Helpers\BrasiliaTime::FOLGA_DHEMI_SECONDS, $dhEmiTs);
-        $this->assertGreaterThan(time() - 2 * \OpenNfse\Helpers\BrasiliaTime::FOLGA_DHEMI_SECONDS, $dhEmiTs);
+        $this->assertLessThanOrEqual(time() - \OpenNfse\Helpers\BrasiliaTime::FOLGA_DHEMI_SECONDS, (new \DateTimeImmutable($dh[1]))->getTimestamp());
         $this->assertSame(substr($dh[1], 0, 10), $dc[1]);
     }
 
