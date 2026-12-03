@@ -66,7 +66,14 @@ final class BrasiliaTime
     }
 
     /**
-     * O pagamento (fuso do servidor) é posterior à emissão (horário de Brasília)?
+     * Tolerância, em segundos, do relatório "NFS-e de faturas não pagas" para pagamento depois da
+     * emissão. Até a 1.0.15 o dhEmi recuava 120 s do envio, e uma nota emitida logo após o pagamento
+     * ficava com horário até 2 minutos antes dele; essas notas não entram no relatório.
+     */
+    public const TOLERANCIA_PAGO_DEPOIS_SECONDS = 120;
+
+    /**
+     * O pagamento (fuso do servidor) é posterior à emissão (horário de Brasília) mais a tolerância?
      * Espelha a condição SQL do relatório "NFS-e de faturas não pagas".
      */
     public static function isPaidAfterEmission(string $emitidaEm, string $datePaid, ?int $serverOffsetSeconds = null): bool
@@ -77,7 +84,13 @@ final class BrasiliaTime
             return false;
         }
 
-        return strcmp($datePaid, $emitidaServer) > 0;
+        $limite = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $emitidaServer, new \DateTimeZone('UTC'));
+        if ($limite === false) {
+            return false;
+        }
+        $limite = $limite->modify(sprintf('+%d seconds', self::TOLERANCIA_PAGO_DEPOIS_SECONDS))->format('Y-m-d H:i:s');
+
+        return strcmp($datePaid, $limite) > 0;
     }
 
     /**

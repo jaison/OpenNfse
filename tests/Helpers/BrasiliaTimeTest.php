@@ -51,7 +51,11 @@ final class BrasiliaTimeTest extends TestCase
     {
         $this->assertFalse(BrasiliaTime::isPaidAfterEmission('2026-10-01 10:00:00', '2026-10-01 09:59:59', self::SAO_PAULO));
         $this->assertFalse(BrasiliaTime::isPaidAfterEmission('2026-10-01 10:00:00', '2026-10-01 10:00:00', self::SAO_PAULO));
-        $this->assertTrue(BrasiliaTime::isPaidAfterEmission('2026-10-01 10:00:00', '2026-10-01 10:00:01', self::SAO_PAULO));
+        // Tolerância de 2 minutos: o dhEmi recuava 120 s até a 1.0.15.
+        $this->assertFalse(BrasiliaTime::isPaidAfterEmission('2026-10-01 10:00:00', '2026-10-01 10:00:01', self::SAO_PAULO));
+        $this->assertFalse(BrasiliaTime::isPaidAfterEmission('2026-10-01 09:58:00', '2026-10-01 10:00:00', self::SAO_PAULO));
+        $this->assertTrue(BrasiliaTime::isPaidAfterEmission('2026-10-01 10:00:00', '2026-10-01 10:02:01', self::SAO_PAULO));
+        $this->assertTrue(BrasiliaTime::isPaidAfterEmission('2026-12-31 23:59:00', '2027-01-01 00:01:01', self::SAO_PAULO));
     }
 
     public function testServerAheadOfBrasilia(): void
