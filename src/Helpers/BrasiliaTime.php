@@ -19,9 +19,11 @@ final class BrasiliaTime
     /**
      * Folga, em segundos, subtraída do dhEmi da DPS. A Sefin rejeita com E0008 uma
      * DPS cujo dhEmi seja posterior ao seu horário de processamento, e o relógio
-     * dela pode estar atrás do horário oficial.
+     * dela pode estar atrás do horário oficial. A emissão de fatura paga espera
+     * QueueStatePolicy::ESPERA_APOS_PAGAMENTO_SECONDS depois do datepaid, maior que
+     * esta folga, para o dhEmi não ficar antes do pagamento.
      */
-    public const FOLGA_DHEMI_SECONDS = 120;
+    public const FOLGA_DHEMI_SECONDS = 60;
 
     /**
      * Offset atual, em segundos, do fuso do servidor (ou do fuso informado).

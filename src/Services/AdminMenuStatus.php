@@ -42,6 +42,7 @@ final class AdminMenuStatus
      * Contagem do amarelo, uma coluna por regra (as regras não se sobrepõem):
      * - retry: PENDING com next_check_at no futuro: nova tentativa automática agendada depois de uma
      *   rejeição temporária da SEFIN (E0160 e afins, QueueStatePolicy::TEMPORARY_REJECTION_RETRY_DELAYS).
+     *   A espera depois do pagamento (QueueStatePolicy::paymentWaitLikePattern()) é fluxo normal e fica de fora.
      * - lookup: WAIT_STATUS cuja última consulta foi uma falha temporária da SEFIN (HTTP 5xx, E999,
      *   timeout), marcada no last_error (QueueStatePolicy::lookupFailureLikePattern()).
      * - slow: demais WAIT_STATUS com WAIT_STATUS_SLOW_CHECKS consultas ou mais sem conclusão.
@@ -50,7 +51,8 @@ final class AdminMenuStatus
      */
     public static function attentionSql(): string
     {
-        return "SUM(CASE WHEN status = 'PENDING' AND next_check_at IS NOT NULL AND next_check_at > ? THEN 1 ELSE 0 END) AS retry, "
+        return "SUM(CASE WHEN status = 'PENDING' AND next_check_at IS NOT NULL AND next_check_at > ?"
+            . ' AND (last_error IS NULL OR last_error NOT LIKE ?) THEN 1 ELSE 0 END) AS retry, '
             . "SUM(CASE WHEN status = 'WAIT_STATUS' AND last_error LIKE ? THEN 1 ELSE 0 END) AS lookup, "
             . "SUM(CASE WHEN status = 'WAIT_STATUS' AND (last_error IS NULL OR last_error NOT LIKE ?)"
             . ' AND status_checks >= ? THEN 1 ELSE 0 END) AS slow, '
@@ -66,6 +68,7 @@ final class AdminMenuStatus
 
         return [
             date('Y-m-d H:i:s', $now),
+            QueueStatePolicy::paymentWaitLikePattern(),
             $pattern,
             $pattern,
             self::WAIT_STATUS_SLOW_CHECKS,

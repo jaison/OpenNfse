@@ -7,6 +7,7 @@ namespace OpenNfse\Services;
 use OpenNfse\Api\NfsePhpSdkAdapter;
 use OpenNfse\Api\SdkAdapterInterface;
 use OpenNfse\Exceptions\NfseModuleException;
+use OpenNfse\Exceptions\PaymentWaitException;
 use OpenNfse\Helpers\CorrelationIdGenerator;
 use OpenNfse\Helpers\DocumentoFiscal;
 use OpenNfse\Helpers\NfseXmlExtractor;
@@ -159,6 +160,7 @@ final class NfseService
         $preserveE2404RetryCounter = (bool) ($options['preserve_e2404_retry_counter'] ?? false);
 
         $invoice = $invoiceRepo->getInvoice($invoiceId);
+        $this->assertPaymentWaitOver($invoice, $invoiceId, $logRepo, $correlationId);
         $allowUnpaid = (bool) ($options['allow_unpaid'] ?? false);
         $eligibility = (new EmissionEligibilityService())->check($invoice, $allowUnpaid);
         if ($eligibility !== null) {
@@ -374,6 +376,36 @@ final class NfseService
      * Ver PreviousDpsCheck. Retorna false quando a NFS-e da DPS anterior foi registrada e
      * nenhuma DPS nova deve ser enviada.
      */
+    /**
+     * Fatura paga há menos de QueueStatePolicy::ESPERA_APOS_PAGAMENTO_SECONDS: recusa a emissão, para o
+     * dhEmi não sair antes do pagamento. A fila já adia o item antes de chegar aqui; se chegar, a
+     * PaymentWaitException faz a fila adiar em vez de marcar erro.
+     */
+    private function assertPaymentWaitOver(array $invoice, int $invoiceId, LogRepository $logRepo, string $correlationId, ?int $now = null): void
+    {
+        $now = $now ?? time();
+        $releaseAt = QueueStatePolicy::paymentWaitUntil($invoice, $now);
+        if ($releaseAt === null) {
+            return;
+        }
+
+        $datePaid = (string) ($invoice['datepaid'] ?? '');
+        $message = QueueStatePolicy::paymentWaitRefusalMessage($releaseAt, $now);
+        $logRepo->insert(
+            null,
+            'EMISSAO_AGUARDA_POS_PAGAMENTO',
+            json_encode([
+                'invoiceid' => $invoiceId,
+                'datepaid' => $datePaid,
+                'liberada_em' => date('Y-m-d H:i:s', $releaseAt),
+            ], JSON_UNESCAPED_UNICODE),
+            $message,
+            $correlationId
+        );
+
+        throw new PaymentWaitException($message, $releaseAt, $datePaid);
+    }
+
     private function previousDpsAllowsNewEmission(
         int $invoiceId,
         int $userId,

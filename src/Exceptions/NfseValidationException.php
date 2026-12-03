@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace OpenNfse\Exceptions;
 
-final class NfseValidationException extends NfseModuleException
+class NfseValidationException extends NfseModuleException
 {
 }
 

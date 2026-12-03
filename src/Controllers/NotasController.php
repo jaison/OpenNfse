@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenNfse\Controllers;
 
 use OpenNfse\Exceptions\NfseModuleException;
+use OpenNfse\Exceptions\PaymentWaitException;
 use OpenNfse\Module;
 use OpenNfse\Repositories\ConfigRepository;
 use OpenNfse\Repositories\LogRepository;
@@ -319,7 +320,12 @@ final class NotasController
             if ($return === 'emitidas') {
                 $this->redirectRelatorioEmitidas(['msg' => 'reemitir_error'], true);
             }
-            $this->redirectInvoice($invoiceId, ['nfse_reemit' => 'error']);
+            $params = ['nfse_reemit' => 'error'];
+            if ($e instanceof PaymentWaitException) {
+                // Espera depois do pagamento: o admin vê o horário de liberação.
+                $params['nfse_reemit_detail'] = $e->getMessage();
+            }
+            $this->redirectInvoice($invoiceId, $params);
             return;
         }
     }

@@ -154,9 +154,17 @@ final class QueueRepository
      * Cria o item PENDING se a fatura não tiver item ativo. Retorna false quando já existe um.
      * O check-then-insert não é atômico: quem chama deve segurar o lock da fatura (InvoiceLockService).
      * $origem identifica o gatilho (ex.: "gerada", "paga", "manual"); nulo mantém o DEFAULT do banco.
+     * Com $nextCheckAt, o claim só pega o item a partir desse horário (espera depois do pagamento),
+     * e $note fica no last_error explicando a espera.
      */
-    public function enqueue(int $invoiceId, ?string $correlationId = null, ?bool $allowUnpaid = null, ?string $origem = null): bool
-    {
+    public function enqueue(
+        int $invoiceId,
+        ?string $correlationId = null,
+        ?bool $allowUnpaid = null,
+        ?string $origem = null,
+        ?string $nextCheckAt = null,
+        ?string $note = null
+    ): bool {
         if ($invoiceId <= 0) {
             return false;
         }
@@ -173,9 +181,9 @@ final class QueueRepository
             'ultima_tentativa' => null,
             'created_at' => $now,
             'updated_at' => $now,
-            'last_error' => null,
+            'last_error' => $nextCheckAt !== null ? $note : null,
             'status_checks' => 0,
-            'next_check_at' => null,
+            'next_check_at' => $nextCheckAt,
         ];
         // Sem valor informado, a coluna fica com o DEFAULT do banco.
         if ($allowUnpaid !== null) {
@@ -191,7 +199,7 @@ final class QueueRepository
 
     /**
      * PENDING com next_check_at no futuro está esperando a próxima tentativa (rejeição temporária
-     * da SEFIN) e fica de fora até o horário. Os demais PENDING (next_check_at nulo) seguem como antes.
+     * da SEFIN) ou o fim da espera depois do pagamento, e fica de fora até o horário. Os demais PENDING (next_check_at nulo) seguem como antes.
      */
     public function claimNext(int $limit): array
     {
@@ -264,6 +272,29 @@ final class QueueRepository
         }
 
         return $claimed;
+    }
+
+    /**
+     * Devolve um item recém-pego pelo claim para PENDING até $nextCheckAt, sem gastar tentativa:
+     * desfaz o incremento de tentativas do claim e restaura a ultima_tentativa anterior.
+     * Só altera se o item ainda estiver em RUNNING.
+     */
+    public function deferUntil(int $id, string $nextCheckAt, ?string $note = null, ?string $previousLastAttempt = null): bool
+    {
+        $updated = Capsule::table('mod_opennfse_queue')
+            ->where('id', $id)
+            ->where('status', 'RUNNING')
+            ->update([
+                'status' => 'PENDING',
+                // CASE em vez de "tentativas - 1": a coluna pode ser UNSIGNED.
+                'tentativas' => Capsule::raw('CASE WHEN tentativas > 0 THEN tentativas - 1 ELSE 0 END'),
+                'ultima_tentativa' => $previousLastAttempt !== null && trim($previousLastAttempt) !== '' ? $previousLastAttempt : null,
+                'updated_at' => date('Y-m-d H:i:s'),
+                'last_error' => $note,
+                'next_check_at' => $nextCheckAt,
+            ]);
+
+        return (bool) $updated;
     }
 
     public function markDone(int $id): void
