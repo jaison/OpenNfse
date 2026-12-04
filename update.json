@@ -1,12 +1,12 @@
 {
   "module": "OpenNfse",
-  "latest_version": "1.0.15",
-  "release_date": "2026-12-02",
-  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.15",
-  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.15",
-  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.15/OpenNfse-1.0.15.zip",
-  "package_sha256": "5ff22284e06e45044f5d41fac57ef23e5b8197d7073b9ce34402455f36ba0090",
+  "latest_version": "1.0.16",
+  "release_date": "2026-12-03",
+  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.16",
+  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.16",
+  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.16/OpenNfse-1.0.16.zip",
+  "package_sha256": "58d24b521e029c3e1abe7a5de70bf4084875542b50925fc22a75151d9227fba9",
   "minimum_whmcs": "8.13.0",
   "minimum_php": "8.1",
-  "message": "OpenNfse no menu principal do admin, com o estado da emissão e aviso de nova versão. Falha temporária da SEFIN na consulta (500, 502, 504, E999) não marca mais a nota como erro: a fila continua consultando sozinha. Relatório de falhas com uma linha por fatura. Inclui o suporte à NT 009 Release 2: em produção, a DPS passa sozinha para o novo leiaute em 07/12/2026 às 00:00 (horário de Brasília). Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.15.zip do release."
+  "message": "NFS-e de fatura paga nunca sai com horário anterior ao pagamento. Rejeição E0008 (relógio da SEFIN atrasado) passa a ter nova tentativa automática. Auditoria DPS sem linhas repetidas: a atualização limpa o histórico. Listas de NBS voltam a carregar em bancos com conexão latin1. Pausa da atualização mais curta (30 s). Inclui o suporte à NT 009 Release 2: em produção, a DPS passa sozinha para o novo leiaute em 07/12/2026 às 00:00 (horário de Brasília). Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.16.zip do release."
 }
