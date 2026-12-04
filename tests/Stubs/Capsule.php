@@ -178,10 +178,15 @@ final class CapsuleQueryStub
         return $this;
     }
 
+    /** Primeira linha compatível com as igualdades simples do where(). */
     public function first(): ?object
     {
-        $rows = Capsule::$rows[$this->table] ?? [];
-        return $rows[0] ?? null;
+        foreach (Capsule::$rows[$this->table] ?? [] as $row) {
+            if ($this->matchesEquals((array) $row)) {
+                return $row;
+            }
+        }
+        return null;
     }
 
     public function get(): array
@@ -211,6 +216,17 @@ final class CapsuleQueryStub
         }
 
         return false;
+    }
+
+    /** Linha sem a coluna conta como compatível, para não quebrar testes com linhas parciais. */
+    private function matchesEquals(array $row): bool
+    {
+        foreach ($this->equals as $column => $value) {
+            if (array_key_exists($column, $row) && (string) $row[$column] !== (string) $value) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public function update(array $data): int

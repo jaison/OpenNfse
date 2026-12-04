@@ -322,7 +322,8 @@ final class DpsBuilderService
             unset($serv['comExt']['vServMoeda']);
         }
 
-        $emissao = BrasiliaTime::dpsEmissao($agora);
+        // Fatura paga: o dhEmi não fica antes do pagamento.
+        $emissao = BrasiliaTime::dpsEmissao($agora, BrasiliaTime::pisoPagamento($invoice));
 
         $infDps = [
             '@attributes' => ['Id' => $idDps],

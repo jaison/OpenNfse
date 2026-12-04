@@ -64,7 +64,14 @@ final class BrasiliaTime
     }
 
     /**
-     * O pagamento (fuso do servidor) é posterior à emissão (horário de Brasília)?
+     * Tolerância, em segundos, do relatório "NFS-e de faturas não pagas" para pagamento depois da
+     * emissão. Até a 1.0.15 o dhEmi recuava 120 s do envio, e uma nota emitida logo após o pagamento
+     * ficava com horário até 2 minutos antes dele; essas notas não entram no relatório.
+     */
+    public const TOLERANCIA_PAGO_DEPOIS_SECONDS = 120;
+
+    /**
+     * O pagamento (fuso do servidor) é posterior à emissão (horário de Brasília) mais a tolerância?
      * Espelha a condição SQL do relatório "NFS-e de faturas não pagas".
      */
     public static function isPaidAfterEmission(string $emitidaEm, string $datePaid, ?int $serverOffsetSeconds = null): bool
@@ -75,21 +82,61 @@ final class BrasiliaTime
             return false;
         }
 
-        return strcmp($datePaid, $emitidaServer) > 0;
+        $limite = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $emitidaServer, new \DateTimeZone('UTC'));
+        if ($limite === false) {
+            return false;
+        }
+        $limite = $limite->modify(sprintf('+%d seconds', self::TOLERANCIA_PAGO_DEPOIS_SECONDS))->format('Y-m-d H:i:s');
+
+        return strcmp($datePaid, $limite) > 0;
+    }
+
+    /**
+     * Instante do pagamento de uma fatura paga, para servir de piso ao dhEmi (ver dpsEmissao).
+     * O datepaid do WHMCS fica no fuso do PHP do servidor (ou no fuso informado). Retorna null
+     * para fatura não paga ou sem datepaid válido.
+     */
+    public static function pisoPagamento(array $invoice, ?string $timezone = null): ?\DateTimeImmutable
+    {
+        if (strcasecmp(trim((string) ($invoice['status'] ?? '')), 'Paid') !== 0) {
+            return null;
+        }
+        $datePaid = trim((string) ($invoice['datepaid'] ?? ''));
+        if ($datePaid === '' || str_starts_with($datePaid, '0000-00-00')) {
+            return null;
+        }
+
+        try {
+            $zone = new \DateTimeZone($timezone ?? date_default_timezone_get());
+        } catch (\Throwable $e) {
+            $zone = new \DateTimeZone('UTC');
+        }
+        $pago = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $datePaid, $zone);
+
+        return $pago === false ? null : $pago;
     }
 
     /**
      * dhEmi e dCompet da DPS, no horário de Brasília, a partir do mesmo instante.
      * O dhEmi recua a folga; o dCompet é a data desse dhEmi, para não ficar depois dele.
      *
+     * Com piso (o pagamento da fatura, ver pisoPagamento), o dhEmi não fica antes dele: uma
+     * nota emitida logo após o pagamento sai com o horário do pagamento, e não 2 minutos antes.
+     * O piso nunca leva o dhEmi para depois de agora.
+     *
      * @return array{dhEmi: string, dCompet: string}
      */
-    public static function dpsEmissao(?\DateTimeInterface $agora = null): array
+    public static function dpsEmissao(?\DateTimeInterface $agora = null, ?\DateTimeInterface $piso = null): array
     {
-        $agora = $agora !== null ? \DateTimeImmutable::createFromInterface($agora) : new \DateTimeImmutable('now');
-        $emissao = $agora
-            ->setTimezone(new \DateTimeZone('-03:00'))
-            ->modify(sprintf('-%d seconds', self::FOLGA_DHEMI_SECONDS));
+        $brasilia = new \DateTimeZone('-03:00');
+        $agora = ($agora !== null ? \DateTimeImmutable::createFromInterface($agora) : new \DateTimeImmutable('now'))
+            ->setTimezone($brasilia);
+        $emissao = $agora->modify(sprintf('-%d seconds', self::FOLGA_DHEMI_SECONDS));
+        if ($piso !== null && $piso->getTimestamp() > $emissao->getTimestamp()) {
+            $emissao = $piso->getTimestamp() > $agora->getTimestamp()
+                ? $agora
+                : \DateTimeImmutable::createFromInterface($piso)->setTimezone($brasilia);
+        }
 
         return [
             'dhEmi' => $emissao->format('Y-m-d\\TH:i:sP'),

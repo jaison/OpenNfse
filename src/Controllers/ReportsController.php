@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenNfse\Controllers;
 
 use OpenNfse\Exceptions\NfseModuleException;
+use OpenNfse\Helpers\Utf8;
 use OpenNfse\Module;
 use OpenNfse\Repositories\ApiAuditRepository;
 use OpenNfse\Repositories\ConfigRepository;
@@ -1039,14 +1040,15 @@ final class ReportsController
             header('Content-Type: application/json; charset=UTF-8');
             try {
                 $payload = $service->processRunBatch($runId, 25);
-                echo json_encode(['success' => true, 'payload' => $payload], JSON_UNESCAPED_UNICODE);
+                // last_error vem da tabela do addon: numa conexão latin1 chegaria com bytes inválidos e o json_encode falharia.
+                echo json_encode(Utf8::normalizarValor(['success' => true, 'payload' => $payload]), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
             } catch (\Throwable $e) {
                 http_response_code(500);
-                echo json_encode([
+                echo json_encode(Utf8::normalizarValor([
                     'success' => false,
                     'error' => $e->getMessage(),
                     'payload' => $service->getRunPayload($runId),
-                ], JSON_UNESCAPED_UNICODE);
+                ]), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
             }
             exit;
         }

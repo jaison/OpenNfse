@@ -267,8 +267,9 @@ final class UpdaterController
         }
 
         return '<p class="nfse-cfg-text">'
-            . Ui::h('Aguardando o processamento em andamento terminar. ')
-            . '<span id="nfse-pause-countdown">' . Ui::h('Atualizando em 10 s…') . '</span> '
+            . '<span id="nfse-pause-countdown">'
+            . Ui::h('Aguardando as operações iniciadas antes da pausa terminarem (cerca de 30 s). A página segue sozinha.')
+            . '</span> '
             . '<a href="' . Ui::h(self::URL) . '">' . Ui::h('Atualizar agora') . '</a>'
             . '</p>'
             . self::pauseSettleScript();
@@ -804,7 +805,7 @@ final class UpdaterController
     }
 
     /**
-     * Enquanto a pausa não assenta, consulta settled a cada 10 s e só então abre a URL limpa.
+     * Enquanto a pausa não assenta, consulta settled a cada 3 s e só então abre a URL limpa.
      */
     private static function pauseSettleScript(): string
     {
@@ -812,21 +813,16 @@ final class UpdaterController
         $status = json_encode('addonmodules.php?module=OpenNfse&action=updaterSettleStatus');
 
         return '<script>(function(){'
-            . 'var left=10,label=document.getElementById("nfse-pause-countdown");'
-            . 'function show(){if(label){label.textContent="Atualizando em "+left+" s…";}}'
             . 'function tick(){'
-            . 'if(left<=0){'
             . 'fetch(' . $status . ',{credentials:"same-origin",cache:"no-store"})'
             . '.then(function(r){return r.json();})'
             . '.then(function(data){'
             . 'if(data&&data.settled===true){window.location.assign(' . $page . ');return;}'
-            . 'left=10;show();window.setTimeout(tick,1000);'
+            . 'window.setTimeout(tick,3000);'
             . '})'
-            . '.catch(function(){left=10;show();window.setTimeout(tick,1000);});'
-            . 'return;}'
-            . 'show();left-=1;window.setTimeout(tick,1000);'
+            . '.catch(function(){window.setTimeout(tick,3000);});'
             . '}'
-            . 'tick();'
+            . 'window.setTimeout(tick,3000);'
             . '})();</script>';
     }
 

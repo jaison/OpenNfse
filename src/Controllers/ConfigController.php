@@ -6,6 +6,7 @@ namespace OpenNfse\Controllers;
 
 use OpenNfse\Exceptions\NfseModuleException;
 use OpenNfse\Helpers\DocumentoFiscal;
+use OpenNfse\Helpers\Utf8;
 use OpenNfse\Helpers\WebRoot;
 use OpenNfse\Module;
 use OpenNfse\Repositories\ConfigRepository;
@@ -620,8 +621,8 @@ final class ConfigController
 
         echo '<script>';
         echo '(function(){';
-        echo 'var active=' . json_encode($activeTab, JSON_UNESCAPED_UNICODE) . ';';
-        echo 'var standalone=' . json_encode($standaloneTabs) . ';';
+        echo 'var active=' . Utf8::jsonParaScript($activeTab, '""') . ';';
+        echo 'var standalone=' . Utf8::jsonParaScript($standaloneTabs, '[]') . ';';
         echo 'var root=document.getElementById("nfse-config");';
         echo 'if(!root){return;}';
         echo 'var links=root.querySelectorAll(".nfse-subnav a.nfse-subnav__item");';
@@ -2016,7 +2017,7 @@ $errors[] = 'Opção inválida para envio automático de e-mail da NFS-e.';
             $nbsOptionsByService[$selectedServico][$selectedNbs] = $selectedNbs . ' - Valor atual fora do catálogo';
         }
 
-        $jsNbsOptions = json_encode($nbsOptionsByService, JSON_UNESCAPED_UNICODE);
+        $jsNbsOptions = Utf8::jsonParaScript($nbsOptionsByService);
 
         echo Ui::formRow(
             'Código de Serviço Padrão',
@@ -2032,7 +2033,7 @@ $errors[] = 'Opção inválida para envio automático de e-mail da NFS-e.';
             ['id' => 'nfse-tributacao-nbs']
         );
 
-        echo '<script>(function(){var selectedNbs=' . json_encode($selectedNbs, JSON_UNESCAPED_UNICODE) . ';var nbsOptions=' . $jsNbsOptions . ';var servicoEl=document.getElementById("nfse-tributacao-servico");var nbsEl=document.getElementById("nfse-tributacao-nbs");var helpEl=document.getElementById("nfse-tributacao-nbs-help");if(!servicoEl||!nbsEl){return;}function fill(){var servico=servicoEl.value||"";nbsEl.innerHTML="";if(servico===""){var placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Selecione um código de serviço primeiro";nbsEl.appendChild(placeholder);nbsEl.disabled=true;if(helpEl){helpEl.textContent="Cadastre novas combinações na subaba Código de Serviços e NBS sempre que necessário.";}return;}var opts=nbsOptions[servico]||{};var first="";for(var key in opts){if(!opts.hasOwnProperty(key)){continue;}if(first===""){first=key;}var option=document.createElement("option");option.value=key;option.textContent=opts[key];if(selectedNbs!==""&&selectedNbs===key){option.selected=true;}nbsEl.appendChild(option);}if(nbsEl.options.length===0){var empty=document.createElement("option");empty.value="";empty.textContent="(Sem NBS cadastrada para este código)";nbsEl.appendChild(empty);nbsEl.disabled=true;if(helpEl){helpEl.textContent="Adicione uma NBS relacionada a este código na subaba Código de Serviços e NBS.";}return;}nbsEl.disabled=false;if(selectedNbs===""||!opts.hasOwnProperty(selectedNbs)){nbsEl.value=first;}if(helpEl){helpEl.textContent="A NBS selecionada será usada como padrão quando não houver regra específica por grupo.";}selectedNbs=nbsEl.value||"";}fill();servicoEl.addEventListener("change",function(){selectedNbs="";fill();});})();</script>';
+        echo '<script>(function(){var selectedNbs=' . Utf8::jsonParaScript($selectedNbs, '""') . ';var nbsOptions=' . $jsNbsOptions . ';var servicoEl=document.getElementById("nfse-tributacao-servico");var nbsEl=document.getElementById("nfse-tributacao-nbs");var helpEl=document.getElementById("nfse-tributacao-nbs-help");if(!servicoEl||!nbsEl){return;}function fill(){var servico=servicoEl.value||"";nbsEl.innerHTML="";if(servico===""){var placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Selecione um código de serviço primeiro";nbsEl.appendChild(placeholder);nbsEl.disabled=true;if(helpEl){helpEl.textContent="Cadastre novas combinações na subaba Código de Serviços e NBS sempre que necessário.";}return;}var opts=nbsOptions[servico]||{};var first="";for(var key in opts){if(!opts.hasOwnProperty(key)){continue;}if(first===""){first=key;}var option=document.createElement("option");option.value=key;option.textContent=opts[key];if(selectedNbs!==""&&selectedNbs===key){option.selected=true;}nbsEl.appendChild(option);}if(nbsEl.options.length===0){var empty=document.createElement("option");empty.value="";empty.textContent="(Sem NBS cadastrada para este código)";nbsEl.appendChild(empty);nbsEl.disabled=true;if(helpEl){helpEl.textContent="Adicione uma NBS relacionada a este código na subaba Código de Serviços e NBS.";}return;}nbsEl.disabled=false;if(selectedNbs===""||!opts.hasOwnProperty(selectedNbs)){nbsEl.value=first;}if(helpEl){helpEl.textContent="A NBS selecionada será usada como padrão quando não houver regra específica por grupo.";}selectedNbs=nbsEl.value||"";}fill();servicoEl.addEventListener("change",function(){selectedNbs="";fill();});})();</script>';
     }
 
 
@@ -2127,9 +2128,9 @@ $errors[] = 'Opção inválida para envio automático de e-mail da NFS-e.';
             }
         }
 
-        $jsNbsOptions = json_encode($mergedNbsOptions, JSON_UNESCAPED_UNICODE);
-        $jsDefaultServico = json_encode($defaultServico, JSON_UNESCAPED_UNICODE);
-        $jsDefaultNbs = json_encode($defaultNbs, JSON_UNESCAPED_UNICODE);
+        $jsNbsOptions = Utf8::jsonParaScript($mergedNbsOptions);
+        $jsDefaultServico = Utf8::jsonParaScript($defaultServico, '""');
+        $jsDefaultNbs = Utf8::jsonParaScript($defaultNbs, '""');
 
         echo '<script>(function(){var nbsOptions=' . $jsNbsOptions . ';var defaultServico=' . $jsDefaultServico . ';var defaultNbs=' . $jsDefaultNbs . ';function curVal(cls,gid){var el=document.querySelector(cls+\'[data-gid="\'+gid+\'"]\');return el?el.value:\'\';}function fill(gid){var servEl=document.querySelector(\'.nfse-servico[data-gid="\'+gid+\'"]\');var nbsEl=document.querySelector(\'.nfse-nbs[data-gid="\'+gid+\'"]\');var help=document.querySelector(\'.nfse-nbs-help[data-gid="\'+gid+\'"]\');if(!servEl||!nbsEl){return;}var serv=servEl.value||\'\';var curNbs=curVal(\'.nfse-cur-nbs\',gid);nbsEl.innerHTML=\'\';if(serv===\'\'){var opt=document.createElement(\'option\');opt.value=\'\';opt.textContent=\'Padrão\';nbsEl.appendChild(opt);nbsEl.disabled=true;var s=defaultServico?defaultServico:\'-\';var n=defaultNbs?defaultNbs:\'-\';if(help){help.textContent=\'Usará: Código \' + s + \' e NBS \' + n; }return;}nbsEl.disabled=false;var opts=nbsOptions[serv]||{};var first=\'\';for(var k in opts){if(!opts.hasOwnProperty(k)){continue;}if(first===\'\'){first=k;}var o=document.createElement(\'option\');o.value=k;o.textContent=opts[k];if(curNbs!==\'\'&&curNbs===k){o.selected=true;}nbsEl.appendChild(o);}if(nbsEl.options.length===0){var o2=document.createElement(\'option\');o2.value=\'\';o2.textContent=\'(Sem opções)\';nbsEl.appendChild(o2);nbsEl.disabled=true;}else if(curNbs===\'\'){nbsEl.value=first;}if(help){help.textContent=\'\';}}var servs=document.querySelectorAll(\'.nfse-servico\');for(var i=0;i<servs.length;i++){(function(el){var gid=el.getAttribute(\'data-gid\');fill(gid);el.addEventListener(\'change\',function(){var h=document.querySelector(\'.nfse-cur-nbs[data-gid="\'+gid+\'"]\');if(h){h.value=\'\';}fill(gid);});})(servs[i]);}})();</script>';
     }

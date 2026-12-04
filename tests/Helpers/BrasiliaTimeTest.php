@@ -51,7 +51,11 @@ final class BrasiliaTimeTest extends TestCase
     {
         $this->assertFalse(BrasiliaTime::isPaidAfterEmission('2026-10-01 10:00:00', '2026-10-01 09:59:59', self::SAO_PAULO));
         $this->assertFalse(BrasiliaTime::isPaidAfterEmission('2026-10-01 10:00:00', '2026-10-01 10:00:00', self::SAO_PAULO));
-        $this->assertTrue(BrasiliaTime::isPaidAfterEmission('2026-10-01 10:00:00', '2026-10-01 10:00:01', self::SAO_PAULO));
+        // Tolerância de 2 minutos: o dhEmi recuava 120 s até a 1.0.15.
+        $this->assertFalse(BrasiliaTime::isPaidAfterEmission('2026-10-01 10:00:00', '2026-10-01 10:00:01', self::SAO_PAULO));
+        $this->assertFalse(BrasiliaTime::isPaidAfterEmission('2026-10-01 09:58:00', '2026-10-01 10:00:00', self::SAO_PAULO));
+        $this->assertTrue(BrasiliaTime::isPaidAfterEmission('2026-10-01 10:00:00', '2026-10-01 10:02:01', self::SAO_PAULO));
+        $this->assertTrue(BrasiliaTime::isPaidAfterEmission('2026-12-31 23:59:00', '2027-01-01 00:01:01', self::SAO_PAULO));
     }
 
     public function testServerAheadOfBrasilia(): void
@@ -100,5 +104,71 @@ final class BrasiliaTimeTest extends TestCase
         $this->assertStringEndsWith('-03:00', $emissao['dhEmi']);
         $this->assertLessThanOrEqual(time() - BrasiliaTime::FOLGA_DHEMI_SECONDS, $dhEmi->getTimestamp());
         $this->assertSame(substr($emissao['dhEmi'], 0, 10), $emissao['dCompet']);
+    }
+
+    public function testPisoPagamentoSoParaFaturaPagaComDatepaid(): void
+    {
+        $pago = BrasiliaTime::pisoPagamento(['status' => 'Paid', 'datepaid' => '2026-12-03 13:00:00'], 'UTC');
+        $this->assertNotNull($pago);
+        $this->assertSame('2026-12-03T10:00:00-03:00', $pago->setTimezone(new \DateTimeZone('-03:00'))->format('Y-m-d\TH:i:sP'));
+
+        $this->assertNull(BrasiliaTime::pisoPagamento(['status' => 'Unpaid', 'datepaid' => '2026-12-03 13:00:00'], 'UTC'));
+        $this->assertNull(BrasiliaTime::pisoPagamento(['status' => 'Paid', 'datepaid' => '0000-00-00 00:00:00'], 'UTC'));
+        $this->assertNull(BrasiliaTime::pisoPagamento(['status' => 'Paid', 'datepaid' => ''], 'UTC'));
+        $this->assertNull(BrasiliaTime::pisoPagamento(['status' => 'Paid'], 'UTC'));
+        $this->assertNull(BrasiliaTime::pisoPagamento([]));
+    }
+
+    public function testDpsEmissaoPagoAgoraUsaOPagamentoServidorUtc(): void
+    {
+        // Pago às 10:00 de Brasília (13:00 no servidor em UTC), enviado às 10:00:30.
+        $piso = BrasiliaTime::pisoPagamento(['status' => 'Paid', 'datepaid' => '2026-12-03 13:00:00'], 'UTC');
+        $emissao = BrasiliaTime::dpsEmissao(new \DateTimeImmutable('2026-12-03T10:00:30-03:00'), $piso);
+
+        $this->assertSame('2026-12-03T10:00:00-03:00', $emissao['dhEmi']);
+        $this->assertSame('2026-12-03', $emissao['dCompet']);
+    }
+
+    public function testDpsEmissaoPagoAgoraUsaOPagamentoServidorSaoPaulo(): void
+    {
+        $piso = BrasiliaTime::pisoPagamento(['status' => 'Paid', 'datepaid' => '2026-12-03 10:00:00'], 'America/Sao_Paulo');
+        $emissao = BrasiliaTime::dpsEmissao(new \DateTimeImmutable('2026-12-03T13:01:00+00:00'), $piso);
+
+        $this->assertSame('2026-12-03T10:00:00-03:00', $emissao['dhEmi']);
+    }
+
+    public function testDpsEmissaoPagoHaTempoMantemAFolga(): void
+    {
+        $piso = BrasiliaTime::pisoPagamento(['status' => 'Paid', 'datepaid' => '2026-12-03 09:00:00'], 'America/Sao_Paulo');
+        $emissao = BrasiliaTime::dpsEmissao(new \DateTimeImmutable('2026-12-03T10:00:00-03:00'), $piso);
+
+        $this->assertSame('2026-12-03T09:58:00-03:00', $emissao['dhEmi']);
+    }
+
+    public function testDpsEmissaoSemPisoMantemAFolga(): void
+    {
+        $agora = new \DateTimeImmutable('2026-12-03T10:00:00-03:00');
+        $naoPaga = BrasiliaTime::pisoPagamento(['status' => 'Unpaid', 'datepaid' => '2026-12-03 10:00:00'], 'America/Sao_Paulo');
+
+        $this->assertSame('2026-12-03T09:58:00-03:00', BrasiliaTime::dpsEmissao($agora, $naoPaga)['dhEmi']);
+        $this->assertSame('2026-12-03T09:58:00-03:00', BrasiliaTime::dpsEmissao($agora)['dhEmi']);
+    }
+
+    public function testDpsEmissaoPisoNoFuturoNaoPassaDeAgora(): void
+    {
+        $piso = BrasiliaTime::pisoPagamento(['status' => 'Paid', 'datepaid' => '2026-12-03 10:05:00'], 'America/Sao_Paulo');
+        $emissao = BrasiliaTime::dpsEmissao(new \DateTimeImmutable('2026-12-03T13:00:00+00:00'), $piso);
+
+        $this->assertSame('2026-12-03T10:00:00-03:00', $emissao['dhEmi']);
+    }
+
+    public function testDpsEmissaoPisoNaViradaDoDiaAcompanhaODCompet(): void
+    {
+        // Pago às 00:00:10 de Brasília: sem o piso, o dhEmi cairia no dia anterior.
+        $piso = BrasiliaTime::pisoPagamento(['status' => 'Paid', 'datepaid' => '2026-12-01 03:00:10'], 'UTC');
+        $emissao = BrasiliaTime::dpsEmissao(new \DateTimeImmutable('2026-12-01T00:01:00-03:00'), $piso);
+
+        $this->assertSame('2026-12-01T00:00:10-03:00', $emissao['dhEmi']);
+        $this->assertSame('2026-12-01', $emissao['dCompet']);
     }
 }

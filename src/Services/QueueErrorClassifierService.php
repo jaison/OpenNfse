@@ -12,8 +12,24 @@ final class QueueErrorClassifierService
      * Rejeições da SEFIN que vêm de falha momentânea da consulta dela, e não da DPS.
      * E0160: "situação no Simples Nacional informada não está de acordo com o cadastro",
      * recebido com configuração e cadastro corretos enquanto a consulta ao Simples falhava.
+     * E0008: dhEmi posterior ao horário de processamento da SEFIN, recebido quando o relógio
+     * dela está atrasado (o dhEmi já recua BrasiliaTime::FOLGA_DHEMI_SECONDS).
      */
-    public const TEMPORARY_SEFIN_REJECTION_CODES = ['E0160'];
+    public const TEMPORARY_SEFIN_REJECTION_CODES = ['E0160', 'E0008'];
+
+    /**
+     * Descrição da rejeição temporária para o painel e o log, quando o código pede uma mais
+     * específica que "rejeição temporária da SEFIN".
+     */
+    private const TEMPORARY_REJECTION_DESCRIPTIONS = [
+        'E0008' => 'a SEFIN recusou o horário de emissão (relógio dela atrasado, E0008)',
+    ];
+
+    /** Descrição específica do código de rejeição temporária, ou null para usar a genérica. */
+    public static function temporaryRejectionDescription(?string $code): ?string
+    {
+        return self::TEMPORARY_REJECTION_DESCRIPTIONS[strtoupper(trim((string) $code))] ?? null;
+    }
 
     /**
      * Rejeição da SEFIN que a fila pode tentar de novo sozinha: todos os códigos da resposta

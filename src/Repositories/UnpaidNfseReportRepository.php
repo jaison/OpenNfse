@@ -16,7 +16,10 @@ final class UnpaidNfseReportRepository
     public const SITUACAO_NAO_PAGA = 'nao_paga';
     public const SITUACAO_PAGA_DEPOIS = 'paga_depois';
 
-    /** Mesma regra de BrasiliaTime::isPaidAfterEmission(), com o deslocamento de fuso em segundos. */
+    /**
+     * Mesma regra de BrasiliaTime::isPaidAfterEmission(): o parâmetro é o deslocamento de fuso mais a
+     * tolerância (BrasiliaTime::TOLERANCIA_PAGO_DEPOIS_SECONDS), em segundos.
+     */
     private const PAID_AFTER_EMISSION_SQL = 'i.datepaid > DATE_ADD(n.emitida_em, INTERVAL ? SECOND)';
 
     /**
@@ -87,7 +90,7 @@ final class UnpaidNfseReportRepository
     {
         $situacao = (string) ($filters['situacao'] ?? '');
         // emitida_em está no horário de Brasília e datepaid no fuso do servidor (ver BrasiliaTime).
-        $shift = BrasiliaTime::shiftToServerSeconds();
+        $shift = BrasiliaTime::shiftToServerSeconds() + BrasiliaTime::TOLERANCIA_PAGO_DEPOIS_SECONDS;
 
         $q = Capsule::table('mod_opennfse_notas as n')
             ->join('tblinvoices as i', 'i.id', '=', 'n.invoiceid')
