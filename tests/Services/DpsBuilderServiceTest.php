@@ -113,6 +113,46 @@ final class DpsBuilderServiceTest extends TestCase
         $this->assertSame(substr($dh[1], 0, 10), $dc[1]);
     }
 
+    public function testFaturaPagaAgoraUsaOPagamentoComoPisoDoDhEmi(): void
+    {
+        $tz = date_default_timezone_get();
+        date_default_timezone_set('UTC');
+        try {
+            $dps = (new DpsBuilderService())->build(
+                $this->config(DpsLayoutService::MODE_NT009),
+                ['id' => 10, 'total' => '100.00', 'status' => 'Paid', 'datepaid' => '2026-12-03 13:00:00'],
+                [['type' => 'Other', 'relid' => 0, 'description' => 'Hospedagem']],
+                $this->clientePfSemEndereco(),
+                '12345678909',
+                7,
+                null,
+                new \DateTimeImmutable('2026-12-03T10:00:30-03:00')
+            );
+        } finally {
+            date_default_timezone_set($tz);
+        }
+
+        $this->assertSame('2026-12-03T10:00:00-03:00', $dps->infDps->dataEmissao);
+        $this->assertSame(1, preg_match('#<dCompet>([^<]*)</dCompet>#', self::xmlFor($dps), $dc));
+        $this->assertSame('2026-12-03', $dc[1]);
+    }
+
+    public function testFaturaPagaHaTempoMantemAFolga(): void
+    {
+        $dps = (new DpsBuilderService())->build(
+            $this->config(DpsLayoutService::MODE_NT009),
+            ['id' => 10, 'total' => '100.00', 'status' => 'Paid', 'datepaid' => '2026-12-01 10:00:00'],
+            [['type' => 'Other', 'relid' => 0, 'description' => 'Hospedagem']],
+            $this->clientePfSemEndereco(),
+            '12345678909',
+            7,
+            null,
+            new \DateTimeImmutable('2026-12-03T10:00:30-03:00')
+        );
+
+        $this->assertSame('2026-12-03T09:58:30-03:00', $dps->infDps->dataEmissao);
+    }
+
     public function testVServMoedaAlwaysHasTwoDecimals(): void
     {
         Capsule::$rows['tblcurrencies'] = [(object) ['code' => 'USD']];
