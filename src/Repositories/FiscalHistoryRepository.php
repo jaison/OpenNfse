@@ -29,15 +29,123 @@ final class FiscalHistoryRepository
     {
         $data = $this->mapNotaToHistory($nota, 'EMISSAO', $origin);
         $data['status_fiscal'] = 'EMITIDA';
-        $data['fingerprint'] = sha1(implode('|', [
+        $data['fingerprint'] = $this->emissionFingerprint($data);
+
+        if ($this->completeEarlierEmission($data)) {
+            return;
+        }
+
+        $this->upsertHistoryRecord($data);
+    }
+
+    private function emissionFingerprint(array $data): string
+    {
+        return sha1(implode('|', [
             'EMISSAO',
             (string) ($data['invoiceid'] ?? 0),
             (string) ($data['numero_nf'] ?? ''),
             (string) ($data['chave_acesso'] ?? ''),
             (string) ($data['emitida_em'] ?? ''),
         ]));
+    }
 
-        $this->upsertHistoryRecord($data);
+    /**
+     * A emissão pode ser gravada antes da chave (runtime) e de novo pela consulta, já com a chave.
+     * O fingerprint muda e virava uma segunda linha da mesma DPS. Aqui a linha anterior da mesma
+     * DPS e fatura, sem chave ou com a mesma chave, é completada no lugar. Mantém origem e created_at.
+     */
+    private function completeEarlierEmission(array $data): bool
+    {
+        $idDps = $data['id_dps'] ?? null;
+        $invoiceId = (int) ($data['invoiceid'] ?? 0);
+        if ($idDps === null || $invoiceId <= 0) {
+            return false;
+        }
+
+        $rows = Capsule::table(self::TABLE)
+            ->where('tipo_registro', 'EMISSAO')
+            ->where('id_dps', $idDps)
+            ->where('invoiceid', $invoiceId)
+            ->orderBy('id')
+            ->get();
+
+        $candidate = null;
+        foreach ($rows as $row) {
+            $row = (array) $row;
+            $sameDps = (string) ($row['tipo_registro'] ?? '') === 'EMISSAO'
+                && (string) ($row['id_dps'] ?? '') === $idDps
+                && (int) ($row['invoiceid'] ?? 0) === $invoiceId;
+            if (!$sameDps) {
+                continue;
+            }
+            // Já existe a linha exata: o upsert por fingerprint resolve.
+            if ((string) ($row['fingerprint'] ?? '') === $data['fingerprint']) {
+                return false;
+            }
+            if ($candidate === null && $this->isSameEmission($row, $data)) {
+                $candidate = $row;
+            }
+        }
+
+        if ($candidate === null) {
+            return false;
+        }
+
+        $merged = $this->mergeEmissionData($data);
+        $fingerprint = $this->emissionFingerprint(array_merge($candidate, $merged));
+        $now = date('Y-m-d H:i:s');
+
+        // Outra linha já tem os dados completos: fica ela e a incompleta sai.
+        $twin = null;
+        foreach (Capsule::table(self::TABLE)->where('fingerprint', $fingerprint)->get() as $row) {
+            $row = (array) $row;
+            $isOther = (int) ($row['id'] ?? 0) !== (int) $candidate['id'];
+            if ($isOther && (string) ($row['fingerprint'] ?? '') === $fingerprint) {
+                $twin = $row;
+                break;
+            }
+        }
+
+        if ($twin !== null) {
+            $merged['updated_at'] = $now;
+            Capsule::table(self::TABLE)->where('id', (int) $twin['id'])->update($merged);
+            Capsule::table(self::TABLE)->where('id', (int) $candidate['id'])->delete();
+            return true;
+        }
+
+        $merged['fingerprint'] = $fingerprint;
+        $merged['updated_at'] = $now;
+        Capsule::table(self::TABLE)->where('id', (int) $candidate['id'])->update($merged);
+        return true;
+    }
+
+    /** Mesma nota: uma das chaves vazia ou iguais; número da NFS-e igual quando os dois existem. */
+    private function isSameEmission(array $row, array $data): bool
+    {
+        $rowChave = $this->normalizeNullableString($row['chave_acesso'] ?? null);
+        $newChave = $data['chave_acesso'] ?? null;
+        if ($rowChave !== null && $newChave !== null && $rowChave !== $newChave) {
+            return false;
+        }
+
+        $rowNumero = $this->normalizeNullableString($row['numero_nf'] ?? null);
+        $newNumero = $data['numero_nf'] ?? null;
+
+        return $rowNumero === null || $newNumero === null || $rowNumero === $newNumero;
+    }
+
+    /** Só os valores novos não nulos entram; origem, created_at e fingerprint ficam de fora. */
+    private function mergeEmissionData(array $data): array
+    {
+        $merged = [];
+        foreach ($data as $column => $value) {
+            if (in_array($column, ['origem', 'created_at', 'fingerprint', 'tipo_registro'], true) || $value === null) {
+                continue;
+            }
+            $merged[$column] = $value;
+        }
+
+        return $merged;
     }
 
     public function recordCancellation(array $nota, string $origin = 'runtime'): void
