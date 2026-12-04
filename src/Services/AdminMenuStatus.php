@@ -41,7 +41,7 @@ final class AdminMenuStatus
     /**
      * Contagem do amarelo, uma coluna por regra (as regras não se sobrepõem):
      * - retry: PENDING com next_check_at no futuro: nova tentativa automática agendada depois de uma
-     *   rejeição temporária da SEFIN (E0160 e afins, QueueStatePolicy::TEMPORARY_REJECTION_RETRY_DELAYS).
+     *   rejeição temporária da SEFIN (E0160, E0008, QueueStatePolicy::temporaryRejectionRetryDelay).
      * - lookup: WAIT_STATUS cuja última consulta foi uma falha temporária da SEFIN (HTTP 5xx, E999,
      *   timeout), marcada no last_error (QueueStatePolicy::lookupFailureLikePattern()).
      * - slow: demais WAIT_STATUS com WAIT_STATUS_SLOW_CHECKS consultas ou mais sem conclusão.

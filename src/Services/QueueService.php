@@ -359,8 +359,8 @@ if (empty($config)) {
     }
 
     /**
-     * Rejeição da SEFIN com código temporário (ex.: E0160): agenda nova tentativa com espera
-     * crescente (QueueStatePolicy::TEMPORARY_REJECTION_RETRY_DELAYS). A nova tentativa gera uma
+     * Rejeição da SEFIN com código temporário (ex.: E0160, E0008): agenda nova tentativa com espera
+     * crescente (QueueStatePolicy::temporaryRejectionRetryDelay, por código). A nova tentativa gera uma
      * DPS nova, já que a anterior foi recusada. Retorna false quando não é o caso ou quando as
      * tentativas acabaram; aí o item vai para ERROR como qualquer rejeição.
      */
@@ -384,7 +384,7 @@ if (empty($config)) {
             return false;
         }
 
-        $delay = QueueStatePolicy::temporaryRejectionRetryDelay($tentativas);
+        $delay = QueueStatePolicy::temporaryRejectionRetryDelay($tentativas, $code);
         if ($delay === null) {
             return false;
         }
@@ -412,9 +412,10 @@ if (empty($config)) {
 
     public static function temporaryRejectionRetryMessage(string $code, int $nextAt, string $erroApi): string
     {
+        $descricao = QueueErrorClassifierService::temporaryRejectionDescription($code);
         $message = sprintf(
-            'Rejeição temporária da SEFIN (%s). Nova tentativa automática a partir de %s, com uma DPS nova.',
-            $code,
+            '%s. Nova tentativa automática a partir de %s, com uma DPS nova.',
+            $descricao !== null ? ucfirst($descricao) : sprintf('Rejeição temporária da SEFIN (%s)', $code),
             date('d/m/Y H:i', $nextAt)
         );
         $erroApi = trim($erroApi);

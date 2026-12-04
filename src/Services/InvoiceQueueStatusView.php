@@ -19,9 +19,10 @@ final class InvoiceQueueStatusView
     /**
      * @param string|null $nextAttemptAt next_check_at do item; num PENDING, horário da nova tentativa
      *                                   agendada depois de uma rejeição temporária da SEFIN
+     * @param string|null $rejectionCode código da rejeição temporária (ex.: "E0008"), para descrevê-la
      * @return array{label: string, hint: string}|null null quando o status da nota deve ser mostrado como está
      */
-    public static function forQueue(?string $queueStatus, string $notaStatus, ?string $nextAttemptAt = null, ?int $now = null): ?array
+    public static function forQueue(?string $queueStatus, string $notaStatus, ?string $nextAttemptAt = null, ?int $now = null, ?string $rejectionCode = null): ?array
     {
         if (!in_array($notaStatus, self::SUPERSEDED, true)) {
             return null;
@@ -33,7 +34,8 @@ final class InvoiceQueueStatusView
                 if (!QueueStatePolicy::isPendingDue($nextAttemptAt, $now)) {
                     return [
                         'label' => 'NA FILA',
-                        'hint' => 'rejeição temporária da SEFIN; nova tentativa automática a partir de '
+                        'hint' => (QueueErrorClassifierService::temporaryRejectionDescription($rejectionCode) ?? 'rejeição temporária da SEFIN')
+                            . '; nova tentativa automática a partir de '
                             . date('d/m/Y H:i', (int) strtotime((string) $nextAttemptAt)),
                     ];
                 }

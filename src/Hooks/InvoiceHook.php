@@ -14,6 +14,7 @@ use OpenNfse\Services\ClosedInvoiceQueuePolicy;
 use OpenNfse\Services\InvoiceQueueStatusView;
 use OpenNfse\Services\ManualQueueResolveService;
 use OpenNfse\Services\NfseService;
+use OpenNfse\Services\QueueErrorClassifierService;
 use OpenNfse\Services\TokenService;
 
 final class InvoiceHook
@@ -244,7 +245,13 @@ $invoiceTotal = $financials->getGatewayPaidAmount($invoice);
         }
         $html .= '</div>';
 
-        $queuedView = InvoiceQueueStatusView::forQueue($queueStatus, $statusAtual, $queueNextCheckAt !== null ? (string) $queueNextCheckAt : null);
+        $queuedView = InvoiceQueueStatusView::forQueue(
+            $queueStatus,
+            $statusAtual,
+            $queueNextCheckAt !== null ? (string) $queueNextCheckAt : null,
+            null,
+            $nota ? (new QueueErrorClassifierService())->temporarySefinRejectionCode((string) ($nota['erro_api'] ?? '')) : null
+        );
         if ($queuedView !== null) {
             $html .= '<div class="nfse-mt-10"><div><strong>NFS-e:</strong> <strong class="nfse-status-queued">'
                 . htmlspecialchars($queuedView['label'], ENT_QUOTES, 'UTF-8') . '</strong> <span>('

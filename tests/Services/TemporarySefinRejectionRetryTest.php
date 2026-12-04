@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
 use WHMCS\Database\Capsule;
 
 /**
- * Rejeição temporária da SEFIN (E0160): a fila tenta de novo com espera crescente e só depois
+ * Rejeição temporária da SEFIN (E0160, E0008): a fila tenta de novo com espera crescente e só depois
  * deixa o item em ERROR.
  */
 final class TemporarySefinRejectionRetryTest extends TestCase
@@ -24,6 +24,9 @@ final class TemporarySefinRejectionRetryTest extends TestCase
 
     private const E0160_EMISSAO = 'Erro na emissão: [{"Codigo":"E0160","Descricao":"A situação no Simples Nacional'
         . ' informada não está de acordo com o cadastro"}]';
+
+    private const E0008_EMISSAO = 'Erro na emissão: [{"Codigo":"E0008","Descricao":"A data e hora de emissão da DPS'
+        . ' não pode ser posterior à data e hora de processamento"}]';
 
     protected function setUp(): void
     {
@@ -73,7 +76,9 @@ final class TemporarySefinRejectionRetryTest extends TestCase
     public static function finalRejectionProvider(): array
     {
         return [
-            'E0008' => ['Erro na emissão: [{"Codigo":"E0008","Descricao":"Data de competência inválida"}]'],
+            'E0008 junto com outro código' => [
+                'Erro na emissão: [{"Codigo":"E0008","Descricao":"x"},{"Codigo":"E1235","Descricao":"y"}]',
+            ],
             'E1235' => ['Erro na emissão: [{"Codigo":"E1235","Descricao":"Falha Schema Xml"}]'],
             'E0160 junto com outro código' => [
                 'Erro na emissão: [{"Codigo":"E0160","Descricao":"x"},{"Codigo":"E1235","Descricao":"y"}]',
@@ -243,6 +248,78 @@ final class TemporarySefinRejectionRetryTest extends TestCase
         $this->assertFalse($this->schedule(null, 0));
         $this->assertSame([], Capsule::$updates);
         $this->assertSame([], Capsule::$inserts);
+    }
+
+    public function testE0008IsTemporary(): void
+    {
+        $classifier = new QueueErrorClassifierService();
+
+        $this->assertTrue($classifier->isTemporarySefinRejection(self::E0008_EMISSAO));
+        $this->assertSame('E0008', $classifier->temporarySefinRejectionCode(self::E0008_EMISSAO));
+        $this->assertSame('E0008', $classifier->temporarySefinRejectionCode('Rejeitada pela SEFIN: E0008 - dhEmi posterior'));
+    }
+
+    public function testE0008RetriesSoonerAndE0160KeepsItsDelays(): void
+    {
+        $delays = static function (?string $code): array {
+            $out = [];
+            for ($tentativas = 0; ($delay = QueueStatePolicy::temporaryRejectionRetryDelay($tentativas, $code)) !== null; $tentativas++) {
+                $out[] = $delay;
+            }
+
+            return $out;
+        };
+
+        $this->assertSame([120, 300, 600, 1200], $delays('E0008'));
+        $this->assertSame([300, 600, 1200, 1800], $delays('E0160'));
+        $this->assertSame([300, 600, 1200, 1800], $delays(null));
+        // O primeiro reenvio da E0008 sai depois da folga do dhEmi: já não fica antes do pagamento.
+        $this->assertGreaterThanOrEqual(\OpenNfse\Helpers\BrasiliaTime::FOLGA_DHEMI_SECONDS, $delays('E0008')[0]);
+    }
+
+    public function testE0008RejectionIsRescheduledWithItsOwnDelaysAndDescription(): void
+    {
+        $nota = ['id' => 31, 'status' => 'REJEITADA', 'id_dps' => self::ID_DPS, 'erro_api' => self::E0008_EMISSAO];
+        $expected = [120, 300, 600, 1200];
+
+        foreach ($expected as $tentativas => $delay) {
+            Capsule::reset();
+            $before = time();
+            $this->assertTrue($this->schedule($nota, $tentativas), 'tentativa ' . ($tentativas + 1));
+
+            $update = Capsule::$updates['mod_opennfse_queue'][0];
+            $this->assertSame('PENDING', $update['status']);
+            $this->assertStringStartsWith(
+                'A SEFIN recusou o horário de emissão (relógio dela atrasado, E0008). Nova tentativa automática a partir de ',
+                (string) $update['last_error']
+            );
+            $next = strtotime((string) $update['next_check_at']);
+            $this->assertGreaterThanOrEqual($before + $delay, $next);
+            $this->assertLessThanOrEqual(time() + $delay, $next);
+
+            $log = Capsule::$inserts['mod_opennfse_logs'][0];
+            $this->assertSame('QUEUE_RETRY_SEFIN_TEMPORARIA', $log['tipo']);
+            $payload = json_decode((string) $log['request'], true);
+            $this->assertSame('E0008', $payload['codigo']);
+            $this->assertSame($delay, $payload['espera_segundos']);
+        }
+
+        Capsule::reset();
+        $this->assertFalse($this->schedule($nota, count($expected)));
+    }
+
+    public function testInvoicePanelDescribesE0008(): void
+    {
+        $now = strtotime('2026-11-26 10:20:00');
+
+        $e0008 = InvoiceQueueStatusView::forQueue('PENDING', 'REJEITADA', '2026-11-26 10:22:00', $now, 'E0008');
+        $this->assertSame(
+            'a SEFIN recusou o horário de emissão (relógio dela atrasado, E0008); nova tentativa automática a partir de 26/11/2026 10:22',
+            $e0008['hint']
+        );
+
+        $e0160 = InvoiceQueueStatusView::forQueue('PENDING', 'REJEITADA', '2026-11-26 10:25:00', $now, 'E0160');
+        $this->assertSame('rejeição temporária da SEFIN; nova tentativa automática a partir de 26/11/2026 10:25', $e0160['hint']);
     }
 
     public function testRetryOfE0160GoesStraightToANewDps(): void

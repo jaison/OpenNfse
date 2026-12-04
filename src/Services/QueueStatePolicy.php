@@ -26,8 +26,19 @@ final class QueueStatePolicy
      * Espera antes de cada nova tentativa automática depois de uma rejeição temporária da SEFIN
      * (QueueErrorClassifierService::TEMPORARY_SEFIN_REJECTION_CODES): 5, 10, 20 e 30 minutos.
      * São até 4 novas tentativas (5 envios), cobrindo pouco mais de 1 hora, dentro de MAX_TENTATIVAS.
+     * Padrão para os códigos sem espera própria em TEMPORARY_REJECTION_RETRY_DELAYS_BY_CODE.
      */
     public const TEMPORARY_REJECTION_RETRY_DELAYS = [300, 600, 1200, 1800];
+
+    /**
+     * Espera própria por código de rejeição temporária. E0008 (relógio da SEFIN atrasado): 2, 5,
+     * 10 e 20 minutos; em 2 minutos o dhEmi (agora menos a folga) já não fica antes do pagamento.
+     *
+     * @var array<string, list<int>>
+     */
+    public const TEMPORARY_REJECTION_RETRY_DELAYS_BY_CODE = [
+        'E0008' => [120, 300, 600, 1200],
+    ];
 
     /**
      * Tempo máximo de falhas temporárias seguidas da SEFIN na consulta de um item em WAIT_STATUS
@@ -50,15 +61,18 @@ final class QueueStatePolicy
      * ou null quando as tentativas acabaram e a rejeição fica como erro final.
      *
      * @param int $tentativasAnteriores tentativas do item antes desta (o claim devolve o valor anterior ao incremento)
+     * @param string|null $code código da rejeição (ex.: "E0008"); sem espera própria, usa a padrão
      */
-    public static function temporaryRejectionRetryDelay(int $tentativasAnteriores): ?int
+    public static function temporaryRejectionRetryDelay(int $tentativasAnteriores, ?string $code = null): ?int
     {
+        $delays = self::TEMPORARY_REJECTION_RETRY_DELAYS_BY_CODE[strtoupper(trim((string) $code))]
+            ?? self::TEMPORARY_REJECTION_RETRY_DELAYS;
         $index = max(0, $tentativasAnteriores);
-        if ($index >= self::MAX_TENTATIVAS || !isset(self::TEMPORARY_REJECTION_RETRY_DELAYS[$index])) {
+        if ($index >= self::MAX_TENTATIVAS || !isset($delays[$index])) {
             return null;
         }
 
-        return self::TEMPORARY_REJECTION_RETRY_DELAYS[$index];
+        return $delays[$index];
     }
 
     /**
