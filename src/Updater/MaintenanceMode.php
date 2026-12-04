@@ -14,8 +14,11 @@ namespace OpenNfse\Updater;
  */
 final class MaintenanceMode
 {
-    /** Tempo para terminar requisições que começaram antes da pausa. */
-    public const SETTLE_SECONDS = 60;
+    /**
+     * Tempo para terminar requisições que começaram antes da pausa (emissão pelo admin ou por
+     * fatura paga, fora do cron). O cron é conferido à parte, pelo lock.
+     */
+    public const SETTLE_SECONDS = 30;
 
     private static ?UpdaterStore $store = null;
 
