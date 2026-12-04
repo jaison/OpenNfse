@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace OpenNfse\Repositories;
 
+use OpenNfse\Helpers\Utf8;
 use WHMCS\Database\Capsule;
 
+/**
+ * As leituras de texto passam por Utf8::normalizar(): numa conexão latin1 o MySQL entrega a descrição
+ * em latin1 e o json_encode/htmlspecialchars descartariam o texto.
+ */
 final class ServiceNbsCatalogRepository
 {
     public function countAll(): int
@@ -37,7 +42,7 @@ final class ServiceNbsCatalogRepository
                 'id' => (int) ($row->id ?? 0),
                 'codigo_servico' => $codigoServico,
                 'nbs' => $nbs,
-                'descricao' => (string) ($row->descricao ?? ''),
+                'descricao' => Utf8::normalizar((string) ($row->descricao ?? '')),
             ];
         }
 
@@ -75,7 +80,7 @@ final class ServiceNbsCatalogRepository
             ->get() as $row) {
             $codigo = preg_replace('/\D/', '', (string) ($row->codigo_servico ?? ''));
             $nbs = preg_replace('/\D/', '', (string) ($row->nbs ?? ''));
-            $descricao = trim((string) ($row->descricao ?? ''));
+            $descricao = trim(Utf8::normalizar((string) ($row->descricao ?? '')));
             if ($codigo === '' || $nbs === '') {
                 continue;
             }
@@ -122,7 +127,7 @@ final class ServiceNbsCatalogRepository
             'id' => (int) ($row->id ?? 0),
             'codigo_servico' => (string) ($row->codigo_servico ?? ''),
             'nbs' => (string) ($row->nbs ?? ''),
-            'descricao' => (string) ($row->descricao ?? ''),
+            'descricao' => Utf8::normalizar((string) ($row->descricao ?? '')),
         ];
     }
 
