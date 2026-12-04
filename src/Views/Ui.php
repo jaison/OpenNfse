@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace OpenNfse\Views;
 
+use OpenNfse\Helpers\Utf8;
+
 /**
  * Componentes de tela do admin (Fila, Relatórios, Configurações): funções puras que devolvem HTML
  * com as classes nfse- de assets/nfse-ui.css. Tudo o que vem como texto é escapado; parâmetros
@@ -56,9 +58,10 @@ final class Ui
         'OK' => 'OK',
     ];
 
+    /** Escapa para HTML. Texto em latin1 (conexão do WHMCS em latin1) é convertido antes, para não sumir. */
     public static function h(string $value): string
     {
-        return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+        return htmlspecialchars(Utf8::normalizar($value), ENT_QUOTES, 'UTF-8');
     }
 
     /**
