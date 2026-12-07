@@ -255,6 +255,7 @@ final class NfseService
         $client = (new TomadorBairroService())->withCustomFieldBairro($config, $client, $customerRepo);
 
         // DPS anterior com resultado incerto: confere na SEFIN antes de gastar um número novo.
+        $notaAnterior = $notaRepo->findByInvoiceId($invoiceId);
         if (!$this->previousDpsAllowsNewEmission(
             $invoiceId,
             $userId,
@@ -263,7 +264,7 @@ final class NfseService
             $items,
             $client,
             $tomadorCpfCnpj,
-            $notaRepo->findByInvoiceId($invoiceId),
+            $notaAnterior,
             $reuseIdDps,
             $logRepo,
             $correlationId
@@ -271,18 +272,7 @@ final class NfseService
             return;
         }
 
-        if ($reuseIdDps !== '') {
-            $numeroDps = $this->extractDpsSequenceNumber($reuseIdDps);
-            if ($numeroDps === null) {
-                throw new NfseModuleException('ID DPS inválido para reemissão controlada após E2404.');
-            }
-        } else {
-            $numeroDps = (new SequenceRepository())->next(
-                (string) $config['environment'],
-                (string) $config['cnpj_emissor'],
-                (string) $config['serie_dps']
-            );
-        }
+        [$numeroDps, $reuseIdDps] = $this->resolveDpsNumber($config, $notaAnterior, $reuseIdDps, $logRepo, $correlationId);
 
         $idDps = null;
         $notaId = null;
@@ -425,6 +415,71 @@ final class NfseService
 
         $logRepo->insert($notaId, 'EMISSAO_RESPONSE', null, $result->nfseXml ?? 'OK', $correlationId);
         $this->registrarEmissao($invoiceId, $userId, $config, $notaId, $result->idDps, $result->chaveAcesso, $result->nfseXml, $logRepo, $correlationId, 'runtime');
+    }
+
+    /**
+     * Número da DPS e id_dps a reaproveitar ('' para id novo). Sem reuse_id_dps explícito,
+     * a reemissão de nota com recusa certa reaproveita o número da DPS anterior; nos outros
+     * casos o número sai da sequência.
+     *
+     * @return array{0: int, 1: string}
+     */
+    private function resolveDpsNumber(array $config, ?array $nota, string $reuseIdDps, LogRepository $logRepo, string $correlationId): array
+    {
+        if ($reuseIdDps === '') {
+            $reuseIdDps = $this->sameDpsForReemission($config, $nota, $logRepo, $correlationId) ?? '';
+        }
+
+        if ($reuseIdDps !== '') {
+            $numeroDps = $this->extractDpsSequenceNumber($reuseIdDps);
+            if ($numeroDps === null) {
+                throw new NfseModuleException('ID DPS inválido para reemissão controlada após E2404.');
+            }
+
+            return [$numeroDps, $reuseIdDps];
+        }
+
+        return [
+            (new SequenceRepository())->next(
+                (string) $config['environment'],
+                (string) $config['cnpj_emissor'],
+                (string) $config['serie_dps']
+            ),
+            '',
+        ];
+    }
+
+    /**
+     * Reemissão de nota com recusa certa: o id_dps a reaproveitar (ver SameDpsReemission), ou
+     * null para seguir com número novo. Ao reaproveitar, registra REEMISSAO_MESMA_DPS.
+     */
+    private function sameDpsForReemission(array $config, ?array $nota, LogRepository $logRepo, string $correlationId): ?string
+    {
+        $candidate = SameDpsReemission::candidate($nota, $config);
+        if ($candidate === null) {
+            return null;
+        }
+
+        $notaId = (int) ($nota['id'] ?? 0);
+        $requestLog = $logRepo->latestRequestContaining($notaId, 'EMISSAO_REQUEST', $candidate);
+        $idDps = SameDpsReemission::idToReuse($nota, $config, $requestLog);
+        if ($idDps === null) {
+            return null;
+        }
+
+        $logRepo->insert(
+            $notaId > 0 ? $notaId : null,
+            SameDpsReemission::LOG_REUSED,
+            json_encode([
+                'invoiceid' => (int) ($nota['invoiceid'] ?? 0),
+                'id_dps' => $idDps,
+                'status_anterior' => (string) ($nota['status'] ?? ''),
+            ], JSON_UNESCAPED_UNICODE),
+            null,
+            $correlationId
+        );
+
+        return $idDps;
     }
 
     /**
