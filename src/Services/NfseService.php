@@ -7,6 +7,7 @@ namespace OpenNfse\Services;
 use OpenNfse\Api\NfsePhpSdkAdapter;
 use OpenNfse\Api\SdkAdapterInterface;
 use OpenNfse\Exceptions\NfseModuleException;
+use OpenNfse\Exceptions\NfseValidationException;
 use OpenNfse\Helpers\CorrelationIdGenerator;
 use OpenNfse\Helpers\DocumentoFiscal;
 use OpenNfse\Helpers\NfseXmlExtractor;
@@ -283,33 +284,87 @@ final class NfseService
             );
         }
 
-        $dps = (new DpsBuilderService())->build($config, $invoice, $items, $client, $tomadorCpfCnpj, $numeroDps, $reuseIdDps !== '' ? $reuseIdDps : null);
-
-        $idDps = property_exists($dps, 'infDps') && $dps->infDps && property_exists($dps->infDps, 'id')
-            ? (string) $dps->infDps->id
-            : null;
-
-        $this->preserveCancellationBeforeReemission($notaRepo->findByInvoiceId($invoiceId));
-        $notaRepo->upsert($this->buildProcessingUpsertData($invoiceId, $userId, $idDps, $preserveE2404RetryCounter));
-
-        $nota = $notaRepo->findByInvoiceId($invoiceId);
-        $notaId = $nota ? (int) $nota['id'] : null;
-
-        $requestPayload = $this->safeSerializeDps($dps);
-        $requestPayload['_configSnapshot'] = [
-            'prestador_informar_im' => $config['prestador_informar_im'] ?? null,
-            'inscricao_municipal' => $config['inscricao_municipal'] ?? null,
-        ];
-        // Mesmo pacote de esquemas no XML do log e no envio.
-        $schemaDps = DpsLayoutService::schemaForDps($dps);
-        if (class_exists(\Nfse\Xml\DpsXmlBuilder::class) && $dps instanceof \Nfse\Dto\Nfse\DpsData) {
-            $requestPayload['_dpsXml'] = (new \Nfse\Xml\DpsXmlBuilder($schemaDps))->build($dps);
-        }
-        $logRepo->insert($notaId, 'EMISSAO_REQUEST', json_encode($requestPayload, JSON_UNESCAPED_UNICODE), null, $correlationId);
-
-        $sdkConfig = $this->buildSdkConfig($config);
+        $idDps = null;
+        $notaId = null;
+        $sdkConfig = null;
         $adapter = new NfsePhpSdkAdapter();
-        $result = $adapter->emitir($sdkConfig, $dps, $schemaDps);
+
+        // Envia a DPS montada com $sendConfig. No reenvio pelo outro leiaute (DpsLayoutAutoRetry),
+        // a DPS é a mesma (mesmo número e id_dps), só o leiaute muda.
+        $send = function (
+            array $sendConfig,
+            bool $isRetry
+        ) use (
+            &$idDps,
+            &$notaId,
+            &$sdkConfig,
+            $config,
+            $adapter,
+            $invoiceId,
+            $userId,
+            $invoice,
+            $items,
+            $client,
+            $tomadorCpfCnpj,
+            $numeroDps,
+            $reuseIdDps,
+            $preserveE2404RetryCounter,
+            $notaRepo,
+            $logRepo,
+            $correlationId
+        ): array {
+            if ($isRetry && ($idDps === null || $idDps === '')) {
+                throw new NfseValidationException('DPS sem identificador: reenvio no outro leiaute cancelado.');
+            }
+            $forcedIdDps = $isRetry ? $idDps : ($reuseIdDps !== '' ? $reuseIdDps : null);
+            $dps = (new DpsBuilderService())->build($sendConfig, $invoice, $items, $client, $tomadorCpfCnpj, $numeroDps, $forcedIdDps);
+
+            if (!$isRetry) {
+                $idDps = property_exists($dps, 'infDps') && $dps->infDps && property_exists($dps->infDps, 'id')
+                    ? (string) $dps->infDps->id
+                    : null;
+
+                $this->preserveCancellationBeforeReemission($notaRepo->findByInvoiceId($invoiceId));
+                $notaRepo->upsert($this->buildProcessingUpsertData($invoiceId, $userId, $idDps, $preserveE2404RetryCounter));
+
+                $nota = $notaRepo->findByInvoiceId($invoiceId);
+                $notaId = $nota ? (int) $nota['id'] : null;
+            }
+
+            $requestPayload = $this->safeSerializeDps($dps);
+            $requestPayload['_configSnapshot'] = [
+                'prestador_informar_im' => $sendConfig['prestador_informar_im'] ?? null,
+                'inscricao_municipal' => $sendConfig['inscricao_municipal'] ?? null,
+            ];
+            // Mesmo pacote de esquemas no XML do log e no envio.
+            $schemaDps = DpsLayoutService::schemaForDps($dps);
+            if (class_exists(\Nfse\Xml\DpsXmlBuilder::class) && $dps instanceof \Nfse\Dto\Nfse\DpsData) {
+                $requestPayload['_dpsXml'] = (new \Nfse\Xml\DpsXmlBuilder($schemaDps))->build($dps);
+            }
+            $logRepo->insert($notaId, 'EMISSAO_REQUEST', json_encode($requestPayload, JSON_UNESCAPED_UNICODE), null, $correlationId);
+
+            $sdkConfig ??= $this->buildSdkConfig($config);
+            $result = $adapter->emitir($sdkConfig, $dps, $schemaDps);
+            if (!$result->success) {
+                $logRepo->insert($notaId, 'EMISSAO_RESPONSE', null, $result->rawResponse ?? $result->errorMessage, $correlationId);
+            }
+
+            return ['dps' => $dps, 'result' => $result, 'requestPayload' => $requestPayload];
+        };
+
+        $sent = DpsLayoutAutoRetry::send(
+            $config,
+            $send,
+            static function (string $column): void {
+                (new ConfigRepository())->save([DpsLayoutService::CONFIG_DETECTED => $column]);
+            },
+            static function (string $tipo, array $data) use ($logRepo, &$notaId, $correlationId): void {
+                $logRepo->insert($notaId, $tipo, json_encode($data, JSON_UNESCAPED_UNICODE), null, $correlationId);
+            }
+        );
+        $dps = $sent['dps'];
+        $result = $sent['result'];
+        $requestPayload = $sent['requestPayload'];
 
         if (!$result->success) {
             $errorClassifier = new QueueErrorClassifierService();
@@ -326,7 +381,9 @@ final class NfseService
             if ($layoutHint !== null) {
                 $erroApi = $layoutHint . ' Detalhe: ' . (string) $erroApi;
             }
-            $logRepo->insert($notaId, 'EMISSAO_RESPONSE', null, $result->rawResponse ?? $result->errorMessage, $correlationId);
+            if ($sent['retried']) {
+                $erroApi = DpsLayoutAutoRetry::retryFailedPrefix((string) $sent['firstLayout']) . ' ' . (string) $erroApi;
+            }
 
             $apiText = $result->errorMessage ?? $result->rawResponse ?? null;
             if ($idDps !== null && DuplicateDpsRecovery::isDuplicateDpsError($apiText)) {

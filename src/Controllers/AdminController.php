@@ -486,6 +486,7 @@ final class AdminController
                 'source' => (string) ($config['cron_last_source'] ?? ''),
             ],
             'token' => (new TokenService())->token(),
+            'config' => $config,
         ]);
 
         Module::ui()->renderHeader('Dashboard - OpenNfse');
