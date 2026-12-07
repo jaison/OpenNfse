@@ -18,6 +18,11 @@ use OpenNfse\Helpers\DocumentoFiscal;
  *
  * O pacote é sempre passado à SDK de forma explícita, para que a data de
  * virada daqui prevaleça sobre a tabela interna da biblioteca.
+ *
+ * No modo Automático, quando a SEFIN recusa a DPS com E1235 de leiaute, o
+ * addon aprende o leiaute que ela espera (por ambiente e CNPJ do emissor, na
+ * coluna dps_leiaute_detectado da configuração) e passa a usá-lo no lugar da
+ * data fixa. A troca vale nos dois sentidos; o modo forçado nunca troca.
  */
 final class DpsLayoutService
 {
@@ -33,6 +38,12 @@ final class DpsLayoutService
      * fixo para não depender do tzdata (ex.: se o horário de verão voltar).
      */
     public const NT009_PRODUCAO_INICIO = '2026-12-07T00:00:00-03:00';
+
+    /** Coluna de mod_opennfse_config com os leiautes detectados (JSON, por ambiente e CNPJ). */
+    public const CONFIG_DETECTED = 'dps_leiaute_detectado';
+
+    /** Offset de Brasília para mostrar o horário da detecção. */
+    private const BRASILIA_OFFSET = '-03:00';
 
     /** finNFSe = 0: NFS-e regular (único valor do TSRTCFinNFSe). */
     public const FIN_NFSE_REGULAR = '0';
@@ -62,7 +73,7 @@ final class DpsLayoutService
     public static function modeOptions(): array
     {
         return [
-            self::MODE_AUTO => 'Automático (NT 009 em homologação; em produção a partir de 07/12/2026)',
+            self::MODE_AUTO => 'Automático (segue a SEFIN: troca de leiaute sozinho se ela recusar com E1235 de leiaute)',
             self::MODE_PRE_NT009 => 'Pré-NT 009 (força o leiaute anterior, pacote ' . self::SCHEMA_PRE_NT009 . ')',
             self::MODE_NT009 => 'NT 009 (força o leiaute novo, pacote ' . self::SCHEMA_NT009 . ')',
         ];
@@ -90,7 +101,11 @@ final class DpsLayoutService
         return new \DateTimeImmutable(self::NT009_PRODUCAO_INICIO);
     }
 
-    public function resolve(string $mode, string $environment, \DateTimeInterface $now): string
+    /**
+     * $detected é o leiaute aprendido com a SEFIN (ver detectedEntry). Só vale
+     * no modo Automático e, quando existe, prevalece sobre a data de virada.
+     */
+    public function resolve(string $mode, string $environment, \DateTimeInterface $now, ?string $detected = null): string
     {
         $mode = self::normalizeMode($mode);
         if ($mode === self::MODE_PRE_NT009) {
@@ -98,6 +113,10 @@ final class DpsLayoutService
         }
         if ($mode === self::MODE_NT009) {
             return self::LAYOUT_NT009;
+        }
+
+        if ($detected !== null && self::isValidLayout($detected)) {
+            return $detected;
         }
 
         if ($environment !== 'producao') {
@@ -112,8 +131,145 @@ final class DpsLayoutService
         return $this->resolve(
             (string) ($config['dps_leiaute'] ?? self::MODE_AUTO),
             (string) ($config['environment'] ?? 'homologacao'),
-            $now ?? new \DateTimeImmutable('now')
+            $now ?? new \DateTimeImmutable('now'),
+            self::detectedEntry($config)['leiaute'] ?? null
         );
+    }
+
+    public static function isValidLayout(string $layout): bool
+    {
+        return $layout === self::LAYOUT_PRE_NT009 || $layout === self::LAYOUT_NT009;
+    }
+
+    public static function otherLayout(string $layout): string
+    {
+        return $layout === self::LAYOUT_NT009 ? self::LAYOUT_PRE_NT009 : self::LAYOUT_NT009;
+    }
+
+    public static function isAutomatic(array $config): bool
+    {
+        return self::normalizeMode((string) ($config['dps_leiaute'] ?? self::MODE_AUTO)) === self::MODE_AUTO;
+    }
+
+    /**
+     * Chave do leiaute detectado: ambiente e CNPJ do emissor. Trocar o
+     * ambiente ou o emissor não herda o que foi aprendido para o outro.
+     */
+    public static function detectedKey(array $config): string
+    {
+        $environment = (string) ($config['environment'] ?? 'homologacao') === 'producao' ? 'producao' : 'homologacao';
+
+        return $environment . '|' . DocumentoFiscal::normalizar((string) ($config['cnpj_emissor'] ?? ''));
+    }
+
+    /**
+     * @return array<string, array{leiaute: string, recusado: string, em: string}>
+     */
+    private static function detectedMap(array $config): array
+    {
+        $raw = trim((string) ($config[self::CONFIG_DETECTED] ?? ''));
+        if ($raw === '') {
+            return [];
+        }
+        $map = json_decode($raw, true);
+        if (!is_array($map)) {
+            return [];
+        }
+
+        $valid = [];
+        foreach ($map as $key => $entry) {
+            if (!is_string($key) || !is_array($entry)) {
+                continue;
+            }
+            $leiaute = (string) ($entry['leiaute'] ?? '');
+            if (!self::isValidLayout($leiaute)) {
+                continue;
+            }
+            $valid[$key] = [
+                'leiaute' => $leiaute,
+                'recusado' => (string) ($entry['recusado'] ?? self::otherLayout($leiaute)),
+                'em' => (string) ($entry['em'] ?? ''),
+            ];
+        }
+
+        return $valid;
+    }
+
+    /**
+     * Leiaute aprendido com a SEFIN para o ambiente e o emissor da
+     * configuração, ou null. Fora do modo Automático é sempre null.
+     *
+     * @return array{leiaute: string, recusado: string, em: string}|null
+     */
+    public static function detectedEntry(array $config): ?array
+    {
+        if (!self::isAutomatic($config)) {
+            return null;
+        }
+
+        return self::detectedMap($config)[self::detectedKey($config)] ?? null;
+    }
+
+    /**
+     * Valor da coluna CONFIG_DETECTED com o leiaute $expected aprendido agora
+     * para o ambiente e o emissor da configuração (as outras chaves ficam).
+     */
+    public static function detectedColumnWith(array $config, string $expected, string $refused, \DateTimeInterface $now): string
+    {
+        $map = self::detectedMap($config);
+        $map[self::detectedKey($config)] = [
+            'leiaute' => $expected,
+            'recusado' => $refused,
+            'em' => \DateTimeImmutable::createFromInterface($now)->format(\DateTimeInterface::ATOM),
+        ];
+
+        return (string) json_encode($map, JSON_UNESCAPED_SLASHES);
+    }
+
+    /**
+     * Leiaute que a SEFIN espera, quando a rejeição é um E1235 de leiaute
+     * (ver layoutRejectionHint); null para qualquer outro erro.
+     */
+    public static function expectedLayoutFromRejection(string $errorMessage, string $layoutEnviado): ?string
+    {
+        return self::layoutRejectionHint($errorMessage, $layoutEnviado) !== null
+            ? self::otherLayout($layoutEnviado)
+            : null;
+    }
+
+    /**
+     * Aviso do painel quando o modo Automático usa um leiaute aprendido, ex.:
+     * "Leiaute detectado automaticamente: Pré-NT 009 (SEFIN recusou o NT 009
+     * em 07/12 00:05)". Texto puro: escape com Ui::h ao mostrar.
+     */
+    public static function detectedNotice(array $config): ?string
+    {
+        $entry = self::detectedEntry($config);
+        if ($entry === null) {
+            return null;
+        }
+
+        $quando = self::formatDetectedAt($entry['em']);
+
+        return 'Leiaute detectado automaticamente: ' . self::layoutLabel($entry['leiaute'])
+            . ' (SEFIN recusou o ' . self::layoutLabel($entry['recusado'])
+            . ($quando !== '' ? ' em ' . $quando : '') . ')';
+    }
+
+    /** Instante da detecção (ATOM) em horário de Brasília, "dd/mm hh:mm". */
+    public static function formatDetectedAt(string $atom, string $format = 'd/m H:i'): string
+    {
+        $atom = trim($atom);
+        if ($atom === '') {
+            return '';
+        }
+        try {
+            $dt = new \DateTimeImmutable($atom);
+        } catch (\Throwable $e) {
+            return '';
+        }
+
+        return $dt->setTimezone(new \DateTimeZone(self::BRASILIA_OFFSET))->format($format);
     }
 
     public function versaoDps(string $layout): string
@@ -217,6 +373,15 @@ final class DpsLayoutService
             return $label . ' (forçado na configuração)';
         }
 
+        $detected = self::detectedEntry($config);
+        if ($detected !== null) {
+            $quando = self::formatDetectedAt($detected['em'], 'd/m/Y H:i');
+
+            return $label . ' (automático: detectado'
+                . ($quando !== '' ? ' em ' . $quando : '')
+                . ', a SEFIN recusou o ' . self::layoutLabel($detected['recusado']) . ')';
+        }
+
         $environment = (string) ($config['environment'] ?? 'homologacao');
         if ($environment !== 'producao') {
             return $label . ' (automático: homologação)';
@@ -243,7 +408,7 @@ final class DpsLayoutService
             return null;
         }
 
-        $sugerido = $layoutEnviado === self::LAYOUT_NT009 ? self::LAYOUT_PRE_NT009 : self::LAYOUT_NT009;
+        $sugerido = self::otherLayout($layoutEnviado);
 
         return sprintf(
             'Rejeição de leiaute da DPS (E1235): foi enviado o leiaute %s e a SEFIN espera o leiaute %s. '

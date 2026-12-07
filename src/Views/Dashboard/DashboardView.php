@@ -80,6 +80,13 @@ final class DashboardView
             }
         }
 
+        if (isset($d['config']) && is_array($d['config'])) {
+            $layoutItem = DashboardHealth::detectedLayoutItem($d['config'], self::url(['action' => 'config', 'tab' => 'ambiente']), $now);
+            if ($layoutItem !== null) {
+                $health[] = $layoutItem;
+            }
+        }
+
         $html = '<div class="nfse-ui nfse-page">';
         $html .= self::health($health);
         // Barra única: indicadores do período à esquerda, com as ferramentas do período no cabeçalho,

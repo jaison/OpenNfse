@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenNfse\Views\Dashboard;
 
+use OpenNfse\Services\DpsLayoutService;
 use OpenNfse\Services\EmissionPolicyService;
 
 /**
@@ -19,6 +20,9 @@ use OpenNfse\Services\EmissionPolicyService;
 final class DashboardHealth
 {
     public const CERTIFICATE_WARNING_DAYS = 30;
+
+    /** Dias em que a troca automática do leiaute da DPS aparece na barra. */
+    public const DETECTED_LAYOUT_DAYS = 7;
 
     private const VALID_CERTIFICATE_STATUSES = ['ok', 'expiring', 'critical'];
 
@@ -226,6 +230,41 @@ final class DashboardHealth
      * @return array{tone: string, icon: string, title: string, text: string, action: string, href: string,
      *     parts: array<int, array{label: string, href: string}>}
      */
+    /**
+     * Aviso discreto, nos primeiros dias, de que o modo Automático trocou o leiaute da DPS
+     * depois de um E1235 de leiaute (ver DpsLayoutService::detectedNotice).
+     *
+     * @return array{tone: string, icon: string, title: string, text: string, action: string, href: string,
+     *     parts: array<int, array{label: string, href: string}>}|null
+     */
+    public static function detectedLayoutItem(array $config, string $href, int $now): ?array
+    {
+        $entry = DpsLayoutService::detectedEntry($config);
+        if ($entry === null) {
+            return null;
+        }
+        try {
+            $em = (new \DateTimeImmutable($entry['em']))->getTimestamp();
+        } catch (\Throwable $e) {
+            return null;
+        }
+        if ($now - $em > self::DETECTED_LAYOUT_DAYS * 86400) {
+            return null;
+        }
+
+        $quando = DpsLayoutService::formatDetectedAt($entry['em']);
+
+        return self::item(
+            'ok',
+            'check',
+            'Leiaute detectado automaticamente: ' . DpsLayoutService::layoutLabel($entry['leiaute']),
+            'A SEFIN recusou o ' . DpsLayoutService::layoutLabel($entry['recusado'])
+                . ($quando !== '' ? ' em ' . $quando : '') . '; as próximas DPS saem no leiaute aceito.',
+            'Ver Ambiente',
+            $href
+        );
+    }
+
     private static function item(string $tone, string $icon, string $title, string $text, string $action = '', string $href = ''): array
     {
         return [

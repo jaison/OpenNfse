@@ -272,6 +272,10 @@ final class ConfigController
         $this->renderConfigFormTableEnd();
         $this->renderConfigBlock('Leiaute ativo agora: <strong>' . Ui::h((new DpsLayoutService())->describe($config))
             . '</strong>. Depois de mudar o ambiente ou o leiaute, salve para atualizar esta informação.', 'nfse-cfg-note');
+        $leiauteDetectado = DpsLayoutService::detectedNotice($config);
+        if ($leiauteDetectado !== null) {
+            $this->renderConfigBlock(Ui::h($leiauteDetectado) . '.', 'nfse-cfg-note');
+        }
         $this->renderConfigSectionEnd();
         $this->renderConfigSectionStart('Certificado digital', 'Arquivo A1 e senha usados para autenticar o emissor na API.');
         $this->renderConfigFormTableStart();

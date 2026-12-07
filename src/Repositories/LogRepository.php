@@ -41,4 +41,23 @@ final class LogRepository
             ->where('id', '>', $resetId)
             ->count();
     }
+
+    /**
+     * request do último log $tipo da nota que cita $texto (ex.: o id_dps), ou null.
+     */
+    public function latestRequestContaining(int $notaId, string $tipo, string $texto): ?string
+    {
+        if ($notaId <= 0 || trim($texto) === '') {
+            return null;
+        }
+
+        $row = Capsule::table('mod_opennfse_logs')
+            ->where('nota_id', $notaId)
+            ->where('tipo', $tipo)
+            ->where('request', 'like', '%' . addcslashes($texto, '%_\\') . '%')
+            ->orderBy('id', 'desc')
+            ->first();
+
+        return $row ? (string) ($row->request ?? '') : null;
+    }
 }
