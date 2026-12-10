@@ -316,7 +316,7 @@ final class DpsBuilderService
             $tomadorDigits
         );
 
-        if ($layout === DpsLayoutService::LAYOUT_NT009 && isset($serv['comExt']['vServMoeda'])) {
+        if (DpsLayoutService::usaEstruturaNt009($layout) && isset($serv['comExt']['vServMoeda'])) {
             // NT 009 Release 2: vServMoeda passou a se chamar vFatura (opcional).
             $serv['comExt']['vFatura'] = $serv['comExt']['vServMoeda'];
             unset($serv['comExt']['vServMoeda']);
@@ -335,10 +335,10 @@ final class DpsBuilderService
             'dCompet' => $emissao['dCompet'],
             'tpEmit' => $tpEmit,
         ];
-        // finNFSe e indDest só existem no leiaute da NT 009 (pacote 20261124),
+        // finNFSe e indDest só existem no leiaute da NT 009 (pacotes 20261124 e 20261208),
         // e a presença deles é o que DpsLayoutService::layoutFromDps() lê para
         // escolher o pacote na hora de gerar o XML e de enviar.
-        if ($layout === DpsLayoutService::LAYOUT_NT009) {
+        if (DpsLayoutService::usaEstruturaNt009($layout)) {
             $infDps['finNFSe'] = DpsLayoutService::FIN_NFSE_REGULAR;
         }
         $infDps += [
@@ -346,8 +346,8 @@ final class DpsBuilderService
             'prest' => $prest,
             'toma' => $toma,
         ];
-        if ($layout === DpsLayoutService::LAYOUT_NT009) {
-            // Obrigatório no pacote 20261124, logo depois de toma. O módulo não
+        if (DpsLayoutService::usaEstruturaNt009($layout)) {
+            // Obrigatório nos pacotes 20261124 e 20261208, logo depois de toma. O módulo não
             // informa destinatário diferente do tomador (sem grupo dest).
             $infDps['indDest'] = DpsLayoutService::IND_DEST_TOMADOR;
         }

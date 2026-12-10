@@ -16,7 +16,11 @@ use OpenNfse\Exceptions\NfseValidationException;
  * NFS-e nem gasta o número, então o id pode ser reaproveitado. Se o reenvio também falhar,
  * vale a rejeição normal do reenvio, sem nova troca.
  *
- * Nada muda no modo forçado (pre_nt009/nt009) nem em E1235 de valor.
+ * A recusa da versao (TVerNFSe) também conta: em homologação a DPS 1.00/1.01 recusada
+ * passa para a 1.02 (pacote 20261208), e a 1.02 recusada volta para a 1.01. Em produção
+ * só a volta da 1.02 é aprendida (ver DpsLayoutService::expectedLayoutFromRejection).
+ *
+ * Nada muda no modo forçado (pre_nt009/nt009/nt009_v102) nem em E1235 de valor.
  */
 final class DpsLayoutAutoRetry
 {
@@ -51,7 +55,11 @@ final class DpsLayoutAutoRetry
 
         $sent = DpsLayoutService::layoutFromDps($first['dps']);
         $errorText = trim((string) $result->errorMessage . "\n" . (string) $result->rawResponse);
-        $expected = DpsLayoutService::expectedLayoutFromRejection($errorText, $sent);
+        $expected = DpsLayoutService::expectedLayoutFromRejection(
+            $errorText,
+            $sent,
+            (string) ($config['environment'] ?? 'homologacao')
+        );
         if ($expected === null) {
             return $first;
         }
@@ -94,13 +102,14 @@ final class DpsLayoutAutoRetry
 
     /**
      * Prefixo do erro_api quando o reenvio no outro leiaute também falhou.
+     * $retryLayout é o leiaute do reenvio; sem ele, vale o outro leiaute de produção.
      */
-    public static function retryFailedPrefix(string $firstLayout): string
+    public static function retryFailedPrefix(string $firstLayout, ?string $retryLayout = null): string
     {
         return sprintf(
             'A SEFIN recusou o leiaute %s (E1235) e o reenvio automático da mesma DPS no leiaute %s também falhou.',
             DpsLayoutService::layoutLabel($firstLayout),
-            DpsLayoutService::layoutLabel(DpsLayoutService::otherLayout($firstLayout))
+            DpsLayoutService::layoutLabel($retryLayout ?? DpsLayoutService::otherLayout($firstLayout))
         );
     }
 }

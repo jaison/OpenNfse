@@ -15,6 +15,11 @@ use OpenNfse\Helpers\DocumentoFiscal;
  * - NT 009 (Release 2): pacote 20261124. finNFSe e indDest em infDPS,
  *   xDescServ depois de cNBS. Vale em homologação (produção restrita) desde
  *   24/11/2026 e em produção a partir de NT009_PRODUCAO_INICIO.
+ * - NT 009 v1.02: pacote 20261208, mesma estrutura do 20261124 com versao
+ *   1.02 (TVerNFSe só aceita 1.02). Desde 08/12/2026 a produção restrita
+ *   recusa 1.00 e 1.01 com E1235 de TVerNFSe, então é o leiaute automático
+ *   em homologação. Em produção a 1.02 só existe nos endpoints v2, que o
+ *   addon não usa: lá o modo Automático segue a data e o leiaute aprendido.
  *
  * O pacote é sempre passado à SDK de forma explícita, para que a data de
  * virada daqui prevaleça sobre a tabela interna da biblioteca.
@@ -29,9 +34,11 @@ final class DpsLayoutService
     public const MODE_AUTO = 'auto';
     public const MODE_PRE_NT009 = 'pre_nt009';
     public const MODE_NT009 = 'nt009';
+    public const MODE_NT009_V102 = 'nt009_v102';
 
     public const LAYOUT_PRE_NT009 = 'pre_nt009';
     public const LAYOUT_NT009 = 'nt009';
+    public const LAYOUT_NT009_V102 = 'nt009_v102';
 
     /**
      * Início da NT 009 em produção: 07/12/2026 00:00 em Brasília. O offset é
@@ -54,19 +61,30 @@ final class DpsLayoutService
     /** Pacotes de esquemas da DPS conhecidos pela SDK (Nfse\Xml\SchemaDps). */
     public const SCHEMA_PRE_NT009 = '20260209';
     public const SCHEMA_NT009 = '20261124';
+    public const SCHEMA_NT009_V102 = '20261208';
 
     private const SCHEMA_DPS = [
         self::LAYOUT_PRE_NT009 => self::SCHEMA_PRE_NT009,
         self::LAYOUT_NT009 => self::SCHEMA_NT009,
+        self::LAYOUT_NT009_V102 => self::SCHEMA_NT009_V102,
     ];
 
     /**
      * versao da DPS por leiaute. O anterior à NT 009 mantém 1.00, que é o
-     * que a produção aceita hoje. A NT 009 só existe no pacote 1.01.
+     * que a produção aceita hoje. A NT 009 sai em 1.01 no pacote 20261124 e
+     * em 1.02 no 20261208 (o TVerNFSe desse pacote só aceita 1.02).
      */
     private const VERSAO_DPS = [
         self::LAYOUT_PRE_NT009 => '1.00',
         self::LAYOUT_NT009 => '1.01',
+        self::LAYOUT_NT009_V102 => '1.02',
+    ];
+
+    /** versao do pedido de evento (cancelamento) por leiaute. */
+    private const VERSAO_EVENTO = [
+        self::LAYOUT_PRE_NT009 => '1.01',
+        self::LAYOUT_NT009 => '1.01',
+        self::LAYOUT_NT009_V102 => '1.02',
     ];
 
     /** @return array<string, string> */
@@ -76,12 +94,27 @@ final class DpsLayoutService
             self::MODE_AUTO => 'Automático (segue a SEFIN: troca de leiaute sozinho se ela recusar com E1235 de leiaute)',
             self::MODE_PRE_NT009 => 'Pré-NT 009 (força o leiaute anterior, pacote ' . self::SCHEMA_PRE_NT009 . ')',
             self::MODE_NT009 => 'NT 009 (força o leiaute novo, pacote ' . self::SCHEMA_NT009 . ')',
+            self::MODE_NT009_V102 => 'NT 009 v1.02 (força a versão 1.02, pacote ' . self::SCHEMA_NT009_V102
+                . '; em produção só nos endpoints v2)',
         ];
     }
 
     public static function layoutLabel(string $layout): string
     {
-        return $layout === self::LAYOUT_NT009 ? 'NT 009' : 'Pré-NT 009';
+        return match ($layout) {
+            self::LAYOUT_NT009 => 'NT 009',
+            self::LAYOUT_NT009_V102 => 'NT 009 v1.02',
+            default => 'Pré-NT 009',
+        };
+    }
+
+    /**
+     * Leiautes com a estrutura da NT 009 (finNFSe, indDest, vFatura, CNPJ
+     * alfanumérico): o 1.01 (20261124) e o 1.02 (20261208).
+     */
+    public static function usaEstruturaNt009(string $layout): bool
+    {
+        return $layout === self::LAYOUT_NT009 || $layout === self::LAYOUT_NT009_V102;
     }
 
     public static function isValidMode(string $mode): bool
@@ -114,13 +147,17 @@ final class DpsLayoutService
         if ($mode === self::MODE_NT009) {
             return self::LAYOUT_NT009;
         }
+        if ($mode === self::MODE_NT009_V102) {
+            return self::LAYOUT_NT009_V102;
+        }
 
         if ($detected !== null && self::isValidLayout($detected)) {
             return $detected;
         }
 
         if ($environment !== 'producao') {
-            return self::LAYOUT_NT009;
+            // Produção restrita: desde 08/12/2026 só aceita a versao 1.02.
+            return self::LAYOUT_NT009_V102;
         }
 
         return $now >= self::productionStart() ? self::LAYOUT_NT009 : self::LAYOUT_PRE_NT009;
@@ -138,12 +175,21 @@ final class DpsLayoutService
 
     public static function isValidLayout(string $layout): bool
     {
-        return $layout === self::LAYOUT_PRE_NT009 || $layout === self::LAYOUT_NT009;
+        return isset(self::SCHEMA_DPS[$layout]);
     }
 
-    public static function otherLayout(string $layout): string
+    /**
+     * Leiaute do outro lado de uma recusa de ESTRUTURA (finNFSe/indDest): da
+     * NT 009 (1.01 ou 1.02) volta para o anterior; do anterior vai para a NT
+     * 009, que em homologação é a 1.02 e em produção a 1.01.
+     */
+    public static function otherLayout(string $layout, string $environment = 'producao'): string
     {
-        return $layout === self::LAYOUT_NT009 ? self::LAYOUT_PRE_NT009 : self::LAYOUT_NT009;
+        if (self::usaEstruturaNt009($layout)) {
+            return self::LAYOUT_PRE_NT009;
+        }
+
+        return $environment === 'producao' ? self::LAYOUT_NT009 : self::LAYOUT_NT009_V102;
     }
 
     public static function isAutomatic(array $config): bool
@@ -229,12 +275,31 @@ final class DpsLayoutService
     /**
      * Leiaute que a SEFIN espera, quando a rejeição é um E1235 de leiaute
      * (ver layoutRejectionHint); null para qualquer outro erro.
+     *
+     * Recusa da versao (TVerNFSe): da 1.02 volta para a 1.01; da 1.00/1.01
+     * vai para a 1.02 só em homologação. Em produção os endpoints atuais não
+     * recebem a 1.02, então ali não se aprende nada (fica só a mensagem).
      */
-    public static function expectedLayoutFromRejection(string $errorMessage, string $layoutEnviado): ?string
-    {
-        return self::layoutRejectionHint($errorMessage, $layoutEnviado) !== null
-            ? self::otherLayout($layoutEnviado)
-            : null;
+    public static function expectedLayoutFromRejection(
+        string $errorMessage,
+        string $layoutEnviado,
+        string $environment = 'producao'
+    ): ?string {
+        if (stripos($errorMessage, 'E1235') === false) {
+            return null;
+        }
+        if (self::isVersionError($errorMessage)) {
+            if ($layoutEnviado === self::LAYOUT_NT009_V102) {
+                return self::LAYOUT_NT009;
+            }
+
+            return $environment === 'producao' ? null : self::LAYOUT_NT009_V102;
+        }
+        if (!self::isLayoutStructureError($errorMessage)) {
+            return null;
+        }
+
+        return self::otherLayout($layoutEnviado, $environment);
     }
 
     /**
@@ -278,6 +343,16 @@ final class DpsLayoutService
     }
 
     /**
+     * versao do pedido de evento. Fora do leiaute 1.02 fica 1.01, o valor
+     * que o addon sempre enviou. No 1.02 é 1.02: o TVerNFSe do pacote
+     * 20261208 só aceita 1.02, e a produção restrita recusa as outras.
+     */
+    public static function versaoEvento(string $layout): string
+    {
+        return self::VERSAO_EVENTO[$layout] ?? self::VERSAO_EVENTO[self::LAYOUT_PRE_NT009];
+    }
+
+    /**
      * Pacote de esquemas da SDK para o leiaute.
      */
     public static function schemaPackage(string $layout): string
@@ -289,7 +364,8 @@ final class DpsLayoutService
      * Leiaute de uma DPS já montada pelo DpsBuilderService. Só o leiaute da
      * NT 009 preenche finNFSe e indDest em infDPS, então a própria DPS diz
      * qual pacote usar e a decisão não precisa ser refeita (nem depender do
-     * relógio) na hora de gerar o XML ou de enviar.
+     * relógio) na hora de gerar o XML ou de enviar. Entre os dois da NT 009,
+     * a versao da DPS separa o 1.01 (20261124) do 1.02 (20261208).
      */
     public static function layoutFromDps(object $dps): string
     {
@@ -301,9 +377,15 @@ final class DpsLayoutService
         $finNfse = property_exists($infDps, 'finalidadeNfse') ? $infDps->finalidadeNfse : null;
         $indDest = property_exists($infDps, 'indicadorDestinatario') ? $infDps->indicadorDestinatario : null;
 
-        return ($finNfse !== null && $finNfse !== '') || $indDest !== null
-            ? self::LAYOUT_NT009
-            : self::LAYOUT_PRE_NT009;
+        if (($finNfse === null || $finNfse === '') && $indDest === null) {
+            return self::LAYOUT_PRE_NT009;
+        }
+
+        $versao = property_exists($dps, 'versao') ? trim((string) $dps->versao) : '';
+
+        return $versao === self::VERSAO_DPS[self::LAYOUT_NT009_V102]
+            ? self::LAYOUT_NT009_V102
+            : self::LAYOUT_NT009;
     }
 
     /**
@@ -315,12 +397,13 @@ final class DpsLayoutService
     }
 
     /**
-     * CNPJ alfanumérico só existe no pacote 20261124: no 20260209 o TSCNPJ é
+     * CNPJ alfanumérico só existe nos pacotes da NT 009 (20261124 e
+     * 20261208): no 20260209 o TSCNPJ é
      * [0-9]{14} e o TSIdDPS é DPS[0-9]{42}, então a DPS sairia inválida.
      */
     public static function aceitaCnpjAlfanumerico(string $layout): bool
     {
-        return $layout === self::LAYOUT_NT009;
+        return self::usaEstruturaNt009($layout);
     }
 
     /**
@@ -387,7 +470,7 @@ final class DpsLayoutService
             return $label . ' (automático: homologação)';
         }
 
-        if ($layout === self::LAYOUT_NT009) {
+        if (self::usaEstruturaNt009($layout)) {
             return $label . ' (automático: produção desde ' . self::productionStart()->format('d/m/Y H:i') . ')';
         }
 
@@ -399,16 +482,34 @@ final class DpsLayoutService
      * Mensagem para rejeição E1235 causada por leiaute, ou null se a
      * rejeição não for desse tipo.
      */
-    public static function layoutRejectionHint(string $errorMessage, string $layoutEnviado): ?string
-    {
+    public static function layoutRejectionHint(
+        string $errorMessage,
+        string $layoutEnviado,
+        string $environment = 'producao'
+    ): ?string {
         if (stripos($errorMessage, 'E1235') === false) {
             return null;
+        }
+        if (self::isVersionError($errorMessage)) {
+            $sugerido = $layoutEnviado === self::LAYOUT_NT009_V102 ? self::LAYOUT_NT009 : self::LAYOUT_NT009_V102;
+            $texto = sprintf(
+                'Rejeição da versão do leiaute da DPS (E1235, TVerNFSe): foi enviada a versão %s (%s) e a SEFIN '
+                . 'espera o leiaute %s.',
+                (new self())->versaoDps($layoutEnviado),
+                self::layoutLabel($layoutEnviado),
+                self::layoutLabel($sugerido)
+            );
+            if ($environment === 'producao' && $sugerido === self::LAYOUT_NT009_V102) {
+                return $texto . ' Em produção a versão 1.02 só é aceita nos endpoints v2 da SEFIN, que o addon ainda não usa.';
+            }
+
+            return $texto . ' Ajuste "Leiaute da DPS" em Configurações > Ambiente e reenvie a nota.';
         }
         if (!self::isLayoutStructureError($errorMessage)) {
             return null;
         }
 
-        $sugerido = self::otherLayout($layoutEnviado);
+        $sugerido = self::otherLayout($layoutEnviado, $environment);
 
         return sprintf(
             'Rejeição de leiaute da DPS (E1235): foi enviado o leiaute %s e a SEFIN espera o leiaute %s. '
@@ -416,6 +517,20 @@ final class DpsLayoutService
             self::layoutLabel($layoutEnviado),
             self::layoutLabel($sugerido)
         );
+    }
+
+    /**
+     * Recusa da versao da DPS: o TVerNFSe do pacote vigente na SEFIN não
+     * aceita a versao enviada (ex.: "TVerNFSe Pattern constraint failed", ou
+     * o texto do libxml para o atributo versao).
+     */
+    private static function isVersionError(string $errorMessage): bool
+    {
+        if (stripos($errorMessage, 'TVerNFSe') !== false) {
+            return true;
+        }
+
+        return preg_match("/attribute 'versao'[^.]*(?:pattern|not accepted|not a valid value)/i", $errorMessage) === 1;
     }
 
     /**

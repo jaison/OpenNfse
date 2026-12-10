@@ -165,4 +165,16 @@ XML;
         $this->assertNull(NfseXmlExtractor::chaveDeInfNfseId('NFS' . substr($chave, 0, 49)));
         $this->assertNull(NfseXmlExtractor::chaveDeInfNfseId('NFS' . str_repeat('9', 49) . '-'));
     }
+
+    public function testChaveDoLeiaute102ComCodigoAlfanumerico(): void
+    {
+        // Leiaute 1.02 (TSChaveNFSe do pacote 20261208): Cód.Mun.(7) + Amb.(1) + Tipo(1) +
+        // inscrição (14) + nNFSe(13) + AAMM(4) + série(5) + código alfanumérico(4) + DV(1).
+        $chave = '355030822' . '11222333000181' . '0000000000001' . '2612' . '00001' . 'A2B7' . '3';
+        $this->assertSame(50, strlen($chave));
+        $xml = '<NFSe versao="1.02"><infNFSe Id="NFS' . $chave . '"><nNFSe>1</nNFSe></infNFSe></NFSe>';
+
+        $this->assertSame($chave, NfseXmlExtractor::chaveDeInfNfseId('NFS' . $chave));
+        $this->assertSame($chave, NfseXmlExtractor::resolveChaveAcesso($xml));
+    }
 }

@@ -31,6 +31,11 @@ final class DpsLayoutAutoRetryTest extends TestCase
         . '"Complemento":"The element \'infDPS\' has invalid child element \'cLocEmi\'. '
         . 'List of possible elements expected: \'cMotivoEmisTI, finNFSe\'."}]';
 
+    /** Produção restrita desde 08/12/2026: recusa a versao 1.00/1.01 da DPS. */
+    private const E1235_TVERNFSE = 'Erro na emissão: [{"Codigo":"E1235","Descricao":"Falha Schema Xml",'
+        . '"Complemento":"The \'versao\' attribute is invalid - The value \'1.01\' is invalid according to its '
+        . 'datatype \'TVerNFSe\' - The Pattern constraint failed."}]';
+
     /** E1235 de valor: não é problema de leiaute. */
     private const E1235_VALOR = 'Erro na emissão: [{"Codigo":"E1235","Descricao":"Falha Schema Xml",'
         . '"Complemento":"The \'http://www.sped.fazenda.gov.br/nfse:cLocEmi\' element is invalid - '
@@ -64,9 +69,11 @@ final class DpsLayoutAutoRetryTest extends TestCase
     {
         $infDps = new \stdClass();
         $infDps->id = self::ID_DPS;
-        $infDps->finalidadeNfse = $layout === DpsLayoutService::LAYOUT_NT009 ? '0' : null;
-        $infDps->indicadorDestinatario = $layout === DpsLayoutService::LAYOUT_NT009 ? 0 : null;
+        $nt009 = DpsLayoutService::usaEstruturaNt009($layout);
+        $infDps->finalidadeNfse = $nt009 ? '0' : null;
+        $infDps->indicadorDestinatario = $nt009 ? 0 : null;
         $dps = new \stdClass();
+        $dps->versao = (new DpsLayoutService())->versaoDps($layout);
         $dps->infDps = $infDps;
 
         return $dps;
@@ -192,7 +199,8 @@ final class DpsLayoutAutoRetryTest extends TestCase
 
     public function testFlipsBackWhenSefinRejectsTheLearnedLayout(): void
     {
-        // Homologação aceita só a NT 009: um Pré-NT 009 "aprendido" é recusado e volta sozinho.
+        // Homologação aceita só a NT 009: um Pré-NT 009 "aprendido" é recusado e volta sozinho
+        // para a NT 009 da homologação, que é a v1.02.
         $config = self::config(['environment' => 'homologacao']);
         $config[DpsLayoutService::CONFIG_DETECTED] = DpsLayoutService::detectedColumnWith(
             $config,
@@ -205,14 +213,75 @@ final class DpsLayoutAutoRetryTest extends TestCase
 
         $this->assertTrue($out['result']->success);
         $this->assertSame(DpsLayoutService::LAYOUT_PRE_NT009, $this->sends[0]['layout']);
-        $this->assertSame(DpsLayoutService::LAYOUT_NT009, $this->sends[1]['layout']);
+        $this->assertSame(DpsLayoutService::LAYOUT_NT009_V102, $this->sends[1]['layout']);
 
         $entry = DpsLayoutService::detectedEntry(self::config([
             'environment' => 'homologacao',
             DpsLayoutService::CONFIG_DETECTED => $this->saved[0],
         ]));
-        $this->assertSame(DpsLayoutService::LAYOUT_NT009, $entry['leiaute']);
+        $this->assertSame(DpsLayoutService::LAYOUT_NT009_V102, $entry['leiaute']);
         $this->assertSame(DpsLayoutService::LAYOUT_PRE_NT009, $entry['recusado']);
+    }
+
+    public function testHomologationLearnsV102FromTVerNFSeRejection(): void
+    {
+        // Um NT 009 (1.01) aprendido antes de 08/12 passa a ser recusado pela versao.
+        $config = self::config(['environment' => 'homologacao']);
+        $config[DpsLayoutService::CONFIG_DETECTED] = DpsLayoutService::detectedColumnWith(
+            $config,
+            DpsLayoutService::LAYOUT_NT009,
+            DpsLayoutService::LAYOUT_PRE_NT009,
+            self::at('2026-11-30 10:00:00')
+        );
+
+        $out = $this->emit($config, [self::rejected(self::E1235_TVERNFSE), self::ok()]);
+
+        $this->assertTrue($out['result']->success);
+        $this->assertTrue($out['retried']);
+        $this->assertSame(
+            [DpsLayoutService::LAYOUT_NT009, DpsLayoutService::LAYOUT_NT009_V102],
+            array_column($this->sends, 'layout')
+        );
+        $entry = DpsLayoutService::detectedEntry(['environment' => 'homologacao', DpsLayoutService::CONFIG_DETECTED => $this->saved[0]] + $config);
+        $this->assertSame(DpsLayoutService::LAYOUT_NT009_V102, $entry['leiaute']);
+        $this->assertSame(DpsLayoutService::LAYOUT_NT009, $entry['recusado']);
+        $this->assertStringContainsString(
+            'leiaute NT 009 v1.02 também falhou',
+            DpsLayoutAutoRetry::retryFailedPrefix($out['firstLayout'], DpsLayoutService::LAYOUT_NT009_V102)
+        );
+    }
+
+    public function testProductionDoesNotLearnV102FromTVerNFSeRejection(): void
+    {
+        $out = $this->emit(self::config(), [self::rejected(self::E1235_TVERNFSE)]);
+
+        $this->assertFalse($out['retried']);
+        $this->assertCount(1, $this->sends);
+        $this->assertSame([], $this->saved);
+    }
+
+    public function testV102RejectedByVersionFallsBackToNt009(): void
+    {
+        $config = self::config(['environment' => 'homologacao']);
+        $out = $this->emit($config, [self::rejected(self::E1235_TVERNFSE), self::ok()]);
+
+        $this->assertSame(
+            [DpsLayoutService::LAYOUT_NT009_V102, DpsLayoutService::LAYOUT_NT009],
+            array_column($this->sends, 'layout')
+        );
+        $this->assertTrue($out['result']->success);
+    }
+
+    public function testForcedV102NeverFlips(): void
+    {
+        $out = $this->emit(
+            self::config(['environment' => 'homologacao', 'dps_leiaute' => DpsLayoutService::MODE_NT009_V102]),
+            [self::rejected(self::E1235_TVERNFSE)]
+        );
+
+        $this->assertFalse($out['retried']);
+        $this->assertSame([DpsLayoutService::LAYOUT_NT009_V102], array_column($this->sends, 'layout'));
+        $this->assertSame([], $this->saved);
     }
 
     public function testRetryThatCannotBeBuiltKeepsFirstRejection(): void
@@ -272,7 +341,7 @@ final class DpsLayoutAutoRetryTest extends TestCase
         );
         // Outro ambiente ou outro emissor: segue a regra por data/ambiente.
         $this->assertSame(
-            DpsLayoutService::LAYOUT_NT009,
+            DpsLayoutService::LAYOUT_NT009_V102,
             $service->effectiveLayout(['environment' => 'homologacao'] + $config, $depoisDaVirada)
         );
         $this->assertSame(
