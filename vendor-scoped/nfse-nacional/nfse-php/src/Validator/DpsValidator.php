@@ -22,14 +22,19 @@ class DpsValidator
         if ($infDps === null) {
             return \Nfse\Validator\ValidationResult::failure(['InfDpsData is required.']);
         }
-        $this->validateVersao($dps, $errors);
+        // O 20261208 (leiaute 1.02) segue a estrutura do 20261124; só a versão muda aqui.
+        $estrutura = SchemaDps::estrutura($schemaResolvido);
+        $this->validateVersao($dps, $errors, $schemaResolvido);
         $this->validatePrestador($infDps, $errors);
         $this->validateTomador($infDps, $errors);
-        $this->validateValores($infDps, $errors, $schemaResolvido);
+        $this->validateValores($infDps, $errors, $estrutura);
         $this->validateServico($infDps, $errors);
-        $this->validateIbscbs($infDps, $errors, $schemaResolvido);
-        if ($schemaResolvido === '20261124') {
+        $this->validateIbscbs($infDps, $errors, $estrutura);
+        if ($estrutura === '20261124') {
             $this->validateSchema20261124($infDps, $errors);
+        }
+        if ($schemaResolvido === '20261208') {
+            $this->validateSchema20261208($infDps, $errors);
         }
         if (count($errors) > 0) {
             return \Nfse\Validator\ValidationResult::failure($errors);
@@ -37,16 +42,18 @@ class DpsValidator
         return \Nfse\Validator\ValidationResult::success();
     }
     /**
-     * TVerNFSe do schema: padrão 1.00|1.01, atributo obrigatório.
+     * TVerNFSe do pacote, atributo obrigatório: 1.00|1.01 até o 20261124 e 1.02 no 20261208.
      */
-    private function validateVersao(DpsData $dps, array &$errors): void
+    private function validateVersao(DpsData $dps, array &$errors, string $schema): void
     {
+        $versoes = SchemaDps::versoesDps($schema);
+        $lista = count($versoes) > 1 ? implode(', ', array_slice($versoes, 0, -1)) . ' ou ' . $versoes[count($versoes) - 1] : $versoes[0];
         if ($dps->versao === null || $dps->versao === '') {
-            $errors[] = 'O atributo versao da DPS é obrigatório (1.00 ou 1.01).';
+            $errors[] = 'O atributo versao da DPS é obrigatório (' . $lista . ').';
             return;
         }
-        if (!preg_match('/^1\.0[01]$/', $dps->versao)) {
-            $errors[] = 'A versão da DPS deve ser 1.00 ou 1.01 conforme o schema (TVerNFSe).';
+        if (!in_array($dps->versao, $versoes, \true)) {
+            $errors[] = count($versoes) > 1 ? 'A versão da DPS deve ser ' . $lista . ' conforme o schema (TVerNFSe).' : 'A versão da DPS deve ser ' . $lista . ' no pacote ' . $schema . ' (TVerNFSe).';
         }
     }
     private function validatePrestador(InfDpsData $infDps, array &$errors): void
@@ -137,7 +144,7 @@ class DpsValidator
     private function validateSchema20261124(InfDpsData $infDps, array &$errors): void
     {
         $indicador = $infDps->indicadorDestinatario ?? $infDps->ibscbs?->indicadorDestinatario;
-        if ($indicador === null) {
+        if ($indicador === null && $infDps->tipoAmbiente === TipoAmbiente::Homologacao) {
             $errors[] = 'O indicador de destinatário é obrigatório no schema 20261124.';
         }
         $destinatario = $infDps->destinatario ?? $infDps->ibscbs?->destinatario;
@@ -164,6 +171,18 @@ class DpsValidator
                 if ($detalhe->descricaoTipoDetalhamento !== null && $detalhe->descricaoTipoDetalhamento !== '' && $detalhe->tipoDetalhamento !== TipoDetalhamentoCobrancaCondominio::Outro) {
                     $errors[] = 'A descrição do detalhamento da cobrança só deve ser informada quando o tipo for 999.';
                 }
+            }
+        }
+    }
+    /**
+     * Regras do pacote 20261208 (leiaute 1.02) que o 20261124 não tem.
+     */
+    private function validateSchema20261208(InfDpsData $infDps, array &$errors): void
+    {
+        foreach ($infDps->ibscbs?->imovel?->unidadesImovel ?? [] as $unidade) {
+            if (count($unidade->ajustesBaseCalculoLocacao ?? []) > 10) {
+                $errors[] = 'Cada unidade imobiliária admite no máximo 10 ajustes de base de cálculo da locação (gAjusteBCLocImoveis) no pacote 20261208.';
+                return;
             }
         }
     }
