@@ -366,13 +366,14 @@ final class NfseService
             $layoutEnviado = DpsLayoutService::layoutFromDps($dps);
             $layoutHint = DpsLayoutService::layoutRejectionHint(
                 (string) ($erroApi ?? $result->rawResponse ?? ''),
-                $layoutEnviado
+                $layoutEnviado,
+                (string) ($config['environment'] ?? 'homologacao')
             );
             if ($layoutHint !== null) {
                 $erroApi = $layoutHint . ' Detalhe: ' . (string) $erroApi;
             }
             if ($sent['retried']) {
-                $erroApi = DpsLayoutAutoRetry::retryFailedPrefix((string) $sent['firstLayout']) . ' ' . (string) $erroApi;
+                $erroApi = DpsLayoutAutoRetry::retryFailedPrefix((string) $sent['firstLayout'], $layoutEnviado) . ' ' . (string) $erroApi;
             }
 
             $apiText = $result->errorMessage ?? $result->rawResponse ?? null;
@@ -1029,7 +1030,7 @@ final class NfseService
         }
 
         $evento = new \Nfse\Dto\Nfse\PedRegEventoData([
-            'versao' => '1.01',
+            'versao' => self::versaoEvento($config),
             'infPedReg' => [
                 'tpAmb' => $tpAmb,
                 'verAplic' => 'WHMCS-NFSE-ADDON',
@@ -1227,7 +1228,7 @@ final class NfseService
         }
 
         $evento = new \Nfse\Dto\Nfse\PedRegEventoData([
-            'versao' => '1.01',
+            'versao' => self::versaoEvento($config),
             'infPedReg' => [
                 'tpAmb' => $tpAmb,
                 'verAplic' => 'WHMCS-NFSE-ADDON',
@@ -1336,6 +1337,17 @@ final class NfseService
         } catch (\Throwable $e) {
             return;
         }
+    }
+
+    /**
+     * versao do pedido de evento pelo leiaute em vigor no ambiente, e não
+     * pelo da nota: a SEFIN valida o evento pelo pacote que aceita hoje (a
+     * produção restrita recusa 1.00/1.01 desde 08/12/2026, inclusive para
+     * notas emitidas antes em 1.01). Fora do leiaute 1.02 continua 1.01.
+     */
+    private static function versaoEvento(array $config): string
+    {
+        return DpsLayoutService::versaoEvento((new DpsLayoutService())->effectiveLayout($config));
     }
 
     private function buildSdkConfig(array $config): array
