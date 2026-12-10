@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "b9bd279078e5fa479fbad2311be0f914",
+    "content-hash": "46a49f243471e16a8f4aa70021019478",
     "packages": [
         {
             "name": "guzzlehttp/guzzle",
@@ -339,16 +339,16 @@
         },
         {
             "name": "nfse-nacional/nfse-php",
-            "version": "v1.27.0-beta",
+            "version": "dev-feat/leiaute-1-02",
             "source": {
                 "type": "git",
-                "url": "https://github.com/nfse-nacional/nfse-php.git",
-                "reference": "03781dd3d1f1314f41f5a36bc43bb8d4093e9d7e"
+                "url": "git@github.com:jaison/nfse-php.git",
+                "reference": "c052064f9d8af2c484b1409fe4ab1b47a1b03846"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nfse-nacional/nfse-php/zipball/03781dd3d1f1314f41f5a36bc43bb8d4093e9d7e",
-                "reference": "03781dd3d1f1314f41f5a36bc43bb8d4093e9d7e",
+                "url": "https://api.github.com/repos/jaison/nfse-php/zipball/c052064f9d8af2c484b1409fe4ab1b47a1b03846",
+                "reference": "c052064f9d8af2c484b1409fe4ab1b47a1b03846",
                 "shasum": ""
             },
             "require": {
@@ -380,7 +380,52 @@
                     "Nfse\\": "src"
                 }
             },
-            "notification-url": "https://packagist.org/downloads/",
+            "autoload-dev": {
+                "psr-4": {
+                    "Nfse\\Tests\\": "tests"
+                }
+            },
+            "archive": {
+                "exclude": [
+                    "/docs",
+                    "/references",
+                    "/tests",
+                    "/examples",
+                    "/.github",
+                    "/.phpunit.cache",
+                    "*.xml",
+                    "*.yml",
+                    "*.neon",
+                    "*.json",
+                    "*.lock",
+                    "!composer.json",
+                    "*.pdf",
+                    "*.xlsx",
+                    "*.jpg",
+                    "*.png",
+                    "*.ico",
+                    "*.pfx",
+                    "*.zip",
+                    "*.tar",
+                    "*.gz",
+                    "*.rar",
+                    ".DS_Store"
+                ]
+            },
+            "scripts": {
+                "test": [
+                    "vendor/bin/pest"
+                ],
+                "test-coverage": [
+                    "vendor/bin/pest --coverage"
+                ],
+                "format": [
+                    "vendor/bin/pint"
+                ],
+                "phpstan": [
+                    "vendor/bin/phpstan analyse --memory-limit 2G"
+                ]
+            },
             "license": [
                 "MIT"
             ],
@@ -394,13 +439,10 @@
             "description": "This is my package nfse",
             "homepage": "https://github.com/nfse-nacional/nfse-php",
             "keywords": [
+                "Nfse",
                 "nfse"
             ],
-            "support": {
-                "issues": "https://github.com/nfse-nacional/nfse-php/issues",
-                "source": "https://github.com/nfse-nacional/nfse-php/tree/v1.27.0-beta"
-            },
-            "time": "2026-11-30T02:09:32+00:00"
+            "time": "2026-12-10T12:38:23+00:00"
         },
         {
             "name": "psr/http-client",
@@ -4370,9 +4412,18 @@
             "time": "2025-10-29T15:56:20+00:00"
         }
     ],
-    "aliases": [],
+    "aliases": [
+        {
+            "package": "nfse-nacional/nfse-php",
+            "version": "dev-feat/leiaute-1-02",
+            "alias": "1.27.0-beta",
+            "alias_normalized": "1.27.0.0-beta"
+        }
+    ],
     "minimum-stability": "dev",
-    "stability-flags": {},
+    "stability-flags": {
+        "nfse-nacional/nfse-php": 20
+    },
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
