@@ -4,7 +4,8 @@ Como o OpenNfse usa a SDK oficial da NFS-e Nacional, no papel de **contribuinte 
 
 ## Versão
 
-- O módulo usa a release oficial `v1.27.0-beta` da SDK (`"nfse-nacional/nfse-php": "1.27.0-beta"` no `composer.json`), sem patches locais.
+- O módulo usa a release oficial `v1.28.0-beta` da SDK (`"nfse-nacional/nfse-php": "1.28.0-beta"` no `composer.json`), sem patches locais.
+- A `v1.28.0-beta` acrescenta o pacote `20261208` (leiaute 1.02 da NT 009: mesma estrutura do `20261124`, `versao` 1.02). Na tabela de datas da SDK ele entra só na homologação (08/12/2026); a produção fica no `20260209`. Como o módulo sempre informa o pacote, essa tabela não muda o que ele envia.
 - Em relação à `v1.24.0-beta`, essa release inclui:
   - os pacotes de esquemas da DPS lado a lado (`Nfse\Xml\SchemaDps`: `20260209`, `20261020` e `20261124`), com o pacote informado em `ContribuinteService::emitir($dps, $pacote)` e no `DpsXmlBuilder`. O módulo sempre informa o pacote (ver [LEVANTAMENTO_API_NACIONAL.md](LEVANTAMENTO_API_NACIONAL.md#leiaute-da-dps-nt-009)); sem ele, a SDK escolheria pela própria tabela de datas;
   - o leiaute da NT 009 Release 2 (pacote `20261124`): `indDest` e `dest` em `infDPS`, `comExt` com `nFatura`/`vFatura`/`nDUIMP`/`nDUE`/`nContCambio`, `condominios` e `vAjusteBCIBSCBSComExt`;

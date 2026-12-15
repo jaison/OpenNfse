@@ -272,7 +272,7 @@ Use este caminho para sair de uma versão anterior à 1.0.0, ou quando o atualiz
 ## Configuração Inicial
 
 - Configure ambiente, certificado digital e dados do prestador.
-- Em **Leiaute da DPS**, mantenha **Automático**. Ele segue a NT 009: em homologação o leiaute novo já vale; em produção ele passa a valer em 07/12/2026 00:00 (horário de Brasília). A tela mostra o leiaute ativo. Só force **Pré-NT 009** ou **NT 009** se a SEFIN rejeitar a DPS com E1235 por leiaute; nesse caso a mensagem de erro da nota indica o ajuste.
+- Em **Leiaute da DPS**, mantenha **Automático**. Ele segue a NT 009: em homologação vale a versão 1.02 (pacote 20261208); em produção vale a NT 009 (versão 1.01) desde 07/12/2026 00:00 (horário de Brasília). A tela mostra o leiaute ativo. Só force um leiaute se a SEFIN rejeitar a DPS com E1235 por leiaute; nesse caso a mensagem de erro da nota indica o ajuste.
 - Configure a série DPS conforme a operação desejada.
 - Revise as opções de fila e processamento automático.
 - Em **Automação de E-mail**, configure **Enviar PDF/XML automaticamente por e-mail?** como `Sim` para enviar os anexos quando a nota for emitida; a opção vem desativada por padrão. Cada nota recebe um e-mail automático; uma reemissão gera nota nova e, portanto, um e-mail novo.
@@ -356,7 +356,7 @@ O `vendor-scoped/` leva só as dependências de produção:
 
 ### Versão da SDK nfse-php
 
-O módulo usa a release oficial `v1.27.0-beta` da SDK, fixada no `composer.json` (`"nfse-nacional/nfse-php": "1.27.0-beta"`), sem patches locais. Essa versão traz os pacotes de esquemas da DPS lado a lado (`20260209`, o de produção até 06/12/2026, e `20261124`, da NT 009 Release 2), e o módulo informa à SDK qual pacote usar em cada emissão. Também traz as correções que antes eram aplicadas por patch: `vServMoeda` com duas casas, verificação TLS de cadeia e nome e connect timeout de 10s.
+O módulo usa a release oficial `v1.28.0-beta` da SDK, fixada no `composer.json` (`"nfse-nacional/nfse-php": "1.28.0-beta"`), sem patches locais. Essa versão traz os pacotes de esquemas da DPS lado a lado (`20260209`, o de produção até 06/12/2026, `20261124`, da NT 009 Release 2, e `20261208`, do leiaute 1.02 da NT 009), e o módulo informa à SDK qual pacote usar em cada emissão. Também traz as correções que antes eram aplicadas por patch: `vServMoeda` com duas casas, verificação TLS de cadeia e nome e connect timeout de 10s.
 
 Para trocar de versão, altere o `composer.json`, rode `composer update nfse-nacional/nfse-php`, `composer test` e `composer run scope`, e confira se o diff de `vendor-scoped/` só traz o que mudou na SDK.
 
