@@ -77,6 +77,35 @@ final class ReportsController
         return Ui::tableFooter(Ui::rangeText($first, $last, $total, $noun), $pager . $extraHtml);
     }
 
+    /**
+     * Filtros de período que as abas de Relatórios compartilham e que o submenu
+     * leva de uma aba para outra: datas (data_inicial/data_final) e mês (mes).
+     */
+    public const SUBNAV_KEPT_FILTERS = ['data_inicial', 'data_final', 'mes'];
+
+    /**
+     * Link de uma aba do submenu de Relatórios. Leva só module, action, tab e os
+     * filtros de período de SUBNAV_KEPT_FILTERS; nada de ações nem paginação.
+     *
+     * @param array<string, mixed> $query normalmente $_GET
+     */
+    public static function subnavUrl(string $tab, array $query): string
+    {
+        $params = ['tab' => $tab];
+        foreach (self::SUBNAV_KEPT_FILTERS as $key) {
+            $value = $query[$key] ?? null;
+            if (!is_scalar($value)) {
+                continue;
+            }
+            $value = trim((string) $value);
+            if ($value !== '') {
+                $params[$key] = $value;
+            }
+        }
+
+        return 'addonmodules.php?module=OpenNfse&action=relatorios&' . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
+    }
+
     public function getAuditoriaDashboardSummary(?string $month = null, ?string $fromDate = null, ?string $toDate = null): array
     {
         $requestedMonth = trim((string) ($month ?? ''));
@@ -178,9 +207,6 @@ final class ReportsController
         Module::ui()->renderHeader('Relatórios - OpenNfse');
         $this->renderTabs('relatorios');
 
-        $params = $_GET;
-        unset($params['module'], $params['action'], $params['tab']);
-
         $activeMeta = $tabMeta[$active] ?? $tabMeta['emitidas'];
         if ($active === 'auditoria_api') {
             $activeMeta = [
@@ -197,15 +223,9 @@ final class ReportsController
                 $navItems[] = ['group' => $group];
                 $lastGroup = $group;
             }
-            $p = $params;
-            $p['tab'] = $key;
-            $url = 'addonmodules.php?module=OpenNfse&action=relatorios';
-            if (!empty($p)) {
-                $url .= '&' . http_build_query($p, '', '&', PHP_QUERY_RFC3986);
-            }
             $navItems[] = [
                 'label' => $label,
-                'href' => $url,
+                'href' => self::subnavUrl($key, $_GET),
                 'current' => $key === $active,
             ];
         }
