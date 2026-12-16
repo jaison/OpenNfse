@@ -40,6 +40,32 @@ final class AdminTopMenuHookTest extends TestCase
         $this->assertStringContainsString('action=relatorios\u0026tab=falhas', $footer);
     }
 
+    public function testItemDeFalhasFicaLegivelNoHoverENoFoco(): void
+    {
+        $style = AdminTopNav::style();
+
+        // Fora do hover, vermelho; no hover e no foco (mouse ou teclado), branco. Só o item de estado do OpenNfse.
+        $this->assertStringContainsString('li[data-opennfse-state="danger"] .opennfse-topnav-estado{color:var(--opennfse-nav-danger)!important;font-weight:600}', $style);
+        $this->assertStringContainsString(
+            'li[data-opennfse-state="danger"] .opennfse-topnav-estado:hover,'
+            . 'li[data-opennfse-state="danger"] .opennfse-topnav-estado:focus,'
+            . 'li[data-opennfse-state="danger"] .opennfse-topnav-estado:focus-visible,'
+            . 'li[data-opennfse-state="danger"] li:hover>.opennfse-topnav-estado,'
+            . 'li[data-opennfse-state="danger"] li:focus-within>.opennfse-topnav-estado{color:var(--opennfse-nav-on)!important}',
+            $style
+        );
+        $this->assertStringContainsString('--opennfse-nav-on:#FFFFFF', $style);
+        preg_match_all('/([^{}]+)\{[^}]*\}/', $style, $rules);
+        foreach ($rules[1] as $selector) {
+            foreach (explode(',', $selector) as $part) {
+                if (str_contains($part, ':hover') || str_contains($part, ':focus')) {
+                    $this->assertStringContainsString('.opennfse-topnav-estado', $part, 'Hover/foco só no item de estado do OpenNfse.');
+                    $this->assertStringStartsWith('li[data-opennfse-state="danger"] ', trim($part));
+                }
+            }
+        }
+    }
+
     public function testSettingOffOutputsNothing(): void
     {
         $source = new FakeAdminMenuSource();
