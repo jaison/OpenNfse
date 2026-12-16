@@ -9,6 +9,7 @@ use OpenNfse\Helpers\CsvSanitizer;
 use OpenNfse\Repositories\UnpaidNfseReportRepository;
 use OpenNfse\Services\TokenService;
 use OpenNfse\Views\ReportView;
+use OpenNfse\Views\ReportsPage;
 use OpenNfse\Views\Ui;
 
 /**
@@ -28,36 +29,41 @@ final class NfseNaoPagasReportController
         UnpaidNfseReportRepository::SITUACAO_PAGA_DEPOIS => 'Paga após a emissão',
     ];
 
-    public function render(): void
+    /**
+     * @param array<string, array{count?: string, tone?: string}> $tabState contagem da outra aba (Pagas sem NFS-e)
+     */
+    public function render(array $tabState = []): void
     {
-        $filters = $this->readFilters($_REQUEST);
+        $today = date('Y-m-d');
+        // Período único de Fatura × NFS-e: abre no mês atual, com "Todas as datas" disponível.
+        $period = ReportsController::faturaNfsePeriod($_REQUEST, $today);
+        $filters = $this->readFilters(['data_inicial' => $period['start'], 'data_final' => $period['end']] + $_REQUEST);
         $repo = new UnpaidNfseReportRepository();
         $rows = $repo->list($filters, self::LIST_LIMIT);
         $summary = $repo->summary($filters);
+        $total = (int) $summary['total_notas'];
 
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => self::TAB]],
-            Ui::field('Emitida de', Ui::input('data_inicial', $filters['data_inicial'], 'date'))
-            . Ui::field('Emitida até', Ui::input('data_final', $filters['data_final'], 'date'))
-            . Ui::field('Situação', Ui::select('situacao', self::SITUACOES, $filters['situacao'], [], 'nfse-input--w-md'))
-            . Ui::field('Cliente', Ui::input('cliente', $filters['cliente'], 'text', ['placeholder' => 'Cliente (ID ou nome)'], 'nfse-input--w-lg')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=' . self::TAB]),
+        echo ReportsPage::header('fatura_nfse', ReportsPage::rangePicker(self::TAB, $period, array_keys(ReportsPage::RANGE_OPTIONS), ['situacao' => $filters['situacao'], 'cliente' => $filters['cliente']], $today));
+
+        $tabState[self::TAB] = ['count' => ReportsPage::count($total), 'tone' => $total > 0 ? 'warn' : 'neutro'];
+        echo ReportsPage::groupTabs(self::TAB, $_GET, $tabState);
+
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => self::TAB] + ReportsPage::periodParams($period),
+            Ui::field('Situação da nota', Ui::select('situacao', self::SITUACOES, $filters['situacao'], [], 'nfse-input--w-md'))
+            . ReportsPage::wideField('Cliente', Ui::input('cliente', $filters['cliente'], 'text', ['placeholder' => 'Nome ou ID do cliente'])),
+            ReportsPage::url(self::TAB, [], ReportsPage::periodParams($period)),
             'Filtros das NFS-e de faturas não pagas'
         );
 
-        echo Ui::callout(
-            'info',
-            'Cancelamento manual',
-            'Quando cabível, o cancelamento da NFS-e é feito à mão. Veja também os ',
-            '<a href="addonmodules.php?module=OpenNfse&amp;action=alertas">alertas de NFS-e</a>.'
-        );
-
-        echo Ui::kpis([
-            ['label' => 'Total de notas', 'value' => (int) $summary['total_notas']],
+        echo ReportsPage::kpis([['title' => 'NFS-e de fatura não paga', 'items' => [
+            ['label' => 'Total de notas', 'value' => $total],
             ['label' => 'Fatura não paga', 'value' => (int) $summary['total_nao_pagas'], 'tone' => (int) $summary['total_nao_pagas'] > 0 ? 'warn' : ''],
             ['label' => 'Paga após a emissão', 'value' => (int) $summary['total_pagas_depois']],
             ['label' => 'Valor das faturas', 'value' => $this->formatMoney((float) $summary['total_valor'], 'R$ ', '')],
-        ]);
+        ]]]);
+
+        echo ReportsController::faturaNfseCallout();
 
         $rowsHtml = '';
         foreach ($rows as $row) {
@@ -82,7 +88,6 @@ final class NfseNaoPagasReportController
                 . '</tr>';
         }
 
-        $total = (int) $summary['total_notas'];
         $shown = count($rows);
         $summaryText = $shown === 0
             ? 'Nenhum resultado'
@@ -90,20 +95,22 @@ final class NfseNaoPagasReportController
                 ? 'Exibindo as <b>' . $shown . '</b> notas mais recentes de <b>' . $total . '</b>. Use os filtros ou o CSV para ver as demais.'
                 : Ui::rangeText(1, $shown, $total, 'notas'));
         $token = (new TokenService())->token();
-        echo ReportView::tableCard(
-            ['Emitida em', 'Fatura', 'Cliente', 'NFS-e', 'Status da fatura', 'Pago em', ['Valor', 'nfse-num'], 'Situação'],
-            $rowsHtml,
-            'Nenhuma nota encontrada para os critérios selecionados.',
-            '',
-            '',
-            Ui::tableFooter($summaryText, ReportView::postButton('relatoriosExport', 'Exportar CSV', [
+        echo ReportsPage::tableCard(
+            'NFS-e de fatura não paga',
+            ReportsPage::count($total),
+            $total > 0 ? 'warn' : '',
+            ReportView::postButton('relatoriosExport', 'Exportar CSV', [
                 'tab' => self::TAB,
                 'data_inicial' => $filters['data_inicial'],
                 'data_final' => $filters['data_final'],
                 'situacao' => $filters['situacao'],
                 'cliente' => $filters['cliente'],
-            ], $token)),
-            'nfse-rel-secao'
+            ], $token, 'nfse-btn'),
+            ['Emitida em', 'Fatura', 'Cliente', 'NFS-e', 'Status da fatura', 'Pago em', ['Valor', 'nfse-num'], 'Situação'],
+            $rowsHtml,
+            ['Nenhuma nota encontrada para os critérios selecionados.'],
+            ReportsPage::footer($summaryText),
+            'nfse-rel-nao-pagas'
         );
     }
 

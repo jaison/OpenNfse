@@ -19,6 +19,7 @@ use OpenNfse\Repositories\QueueRepository;
 use OpenNfse\Repositories\ReportRepository;
 use OpenNfse\Repositories\ReportsSummaryRepository;
 use OpenNfse\Repositories\ServiceNbsCatalogRepository;
+use OpenNfse\Repositories\UnpaidNfseReportRepository;
 use OpenNfse\Repositories\WhmcsInvoiceRepository;
 use OpenNfse\Repositories\WhmcsPaymentGatewayRepository;
 use OpenNfse\Services\CryptoService;
@@ -204,7 +205,7 @@ final class ReportsController
     ];
 
     /** Abas que ainda usam o cabeçalho antigo (as demais desenham o cabeçalho de ReportsPage). */
-    private const LEGACY_HEADER_TABS = ['historico_fiscal', 'auditoria', NfseNaoPagasReportController::TAB, 'auditoria_api_dps', 'xml_auditoria', 'logs'];
+    private const LEGACY_HEADER_TABS = ['historico_fiscal', 'auditoria_api_dps', 'xml_auditoria', 'logs'];
 
     /** Aba pedida na URL; ausente ou desconhecida abre o resumo. */
     public static function resolveTab(mixed $tab): string
@@ -255,7 +256,20 @@ final class ReportsController
     /** Aba "NFS-e de faturas não pagas" (controlador próprio). */
     public function showRelatorioNfseNaoPagas(bool $embedded = false): void
     {
-        (new NfseNaoPagasReportController())->render();
+        $tabState = [];
+        try {
+            // A aba Pagas sem NFS-e abre com o mesmo período: um COUNT só (summaryAuditoriaInvoices).
+            $period = self::faturaNfsePeriod($_REQUEST, date('Y-m-d'));
+            $pagas = (int) ((new ReportRepository())->summaryAuditoriaInvoices([
+                'data_inicial' => $period['start'],
+                'data_final' => $period['end'],
+                'gateways' => array_keys($this->getAuditoriaActiveGatewayMap()),
+            ])['total_invoices'] ?? 0);
+            $tabState['auditoria'] = ['count' => ReportsPage::count($pagas), 'tone' => $pagas > 0 ? 'warn' : 'neutro'];
+        } catch (\Throwable $e) {
+            // Sem contagem.
+        }
+        (new NfseNaoPagasReportController())->render($tabState);
     }
 
     /**
@@ -754,43 +768,58 @@ final class ReportsController
             $this->redirectRelatorios('auditoria');
         }
 
-        $requestedMonth = trim((string) ($_REQUEST['mes'] ?? ''));
+        $today = date('Y-m-d');
+        // Período único de Fatura × NFS-e; mes (do resumo e dos links antigos) ainda vale como o mês inteiro.
+        $period = self::faturaNfsePeriod($_REQUEST, $today);
+        $cliente = mb_substr(trim((string) ($_REQUEST['cliente'] ?? '')), 0, 120, 'UTF-8');
         $gatewayMap = $this->getAuditoriaActiveGatewayMap();
         $gatewayKeys = array_keys($gatewayMap);
 
-        [$selectedMonth, $dataInicial, $dataFinal] = $this->resolveAuditoriaMonthRange($requestedMonth !== '' ? $requestedMonth : date('Y-m'));
-
         $repo = new ReportRepository();
         $filters = [
-            'data_inicial' => $dataInicial,
-            'data_final' => $dataFinal,
+            'data_inicial' => $period['start'],
+            'data_final' => $period['end'],
             'gateways' => $gatewayKeys,
+            'cliente' => $cliente,
         ];
         $rows = $repo->listAuditoriaInvoices($filters, 200);
-
         $summary = $repo->summaryAuditoriaInvoices($filters);
-        $periodLabel = $this->formatAuditoriaMonthLabel($selectedMonth);
+        $total = (int) ($summary['total_invoices'] ?? 0);
 
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'auditoria']],
-            Ui::field('Mês de referência', Ui::input('mes', $selectedMonth, 'month')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=auditoria']),
-            'Filtro da auditoria de emissão'
+        echo ReportsPage::header('fatura_nfse', ReportsPage::rangePicker('auditoria', $period, array_keys(ReportsPage::RANGE_OPTIONS), ['cliente' => $cliente], $today));
+
+        $tabState = ['auditoria' => ['count' => ReportsPage::count($total), 'tone' => $total > 0 ? 'warn' : 'neutro']];
+        try {
+            // A outra aba abre com o mesmo período: um COUNT só (UnpaidNfseReportRepository::summary).
+            $naoPagas = (int) ((new UnpaidNfseReportRepository())->summary(['data_inicial' => $period['start'], 'data_final' => $period['end']])['total_notas'] ?? 0);
+            $tabState[NfseNaoPagasReportController::TAB] = ['count' => ReportsPage::count($naoPagas), 'tone' => $naoPagas > 0 ? 'warn' : 'neutro'];
+        } catch (\Throwable $e) {
+            // Sem contagem.
+        }
+        echo ReportsPage::groupTabs('auditoria', $_GET, $tabState);
+
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'auditoria'] + ReportsPage::periodParams($period),
+            ReportsPage::wideField('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Nome ou ID do cliente'])),
+            ReportsPage::url('auditoria', [], ReportsPage::periodParams($period)),
+            'Filtros das faturas pagas sem NFS-e'
         );
+
+        echo ReportsPage::kpis([['title' => 'Pagas sem NFS-e', 'items' => [
+            ['label' => 'Faturas', 'value' => $total, 'sub' => 'pagas sem nota', 'tone' => $total > 0 ? 'warn' : ''],
+            ['label' => 'Valor total', 'value' => $this->formatMoney((float) ($summary['total_valor'] ?? 0), 'R$ ', '')],
+        ]]]);
+
         if (empty($gatewayKeys)) {
             echo Ui::callout('warn', 'Nenhum gateway ativo', 'Nenhum gateway ativo e habilitado no addon foi encontrado para a auditoria.');
-        } else {
-            echo Ui::callout(
-                'danger',
-                'Revisão manual: faturas pagas sem NFS-e',
-                'Exibindo o período de ' . $periodLabel . ' para conferir faturas pagas que não foram emitidas NFS-e. Revise e emita manualmente cada uma delas se for o caso.'
+        }
+        echo self::faturaNfseCallout();
+        if (!empty($gatewayKeys)) {
+            echo ReportsPage::fold(
+                'Gateways conferidos',
+                implode(', ', array_values($gatewayMap)) . ' (ativos e habilitados no addon). Sem gateway ativo, aparece o aviso “Nenhum gateway ativo”.'
             );
         }
-
-        echo Ui::kpis([
-            ['label' => 'Total de faturas', 'value' => (int) ($summary['total_invoices'] ?? 0)],
-            ['label' => 'Valor total', 'value' => $this->formatMoney((float) ($summary['total_valor'] ?? 0), 'R$ ', '')],
-        ]);
 
         $rowsHtml = '';
         foreach ($rows as $row) {
@@ -812,14 +841,43 @@ final class ReportsController
                 . '</tr>';
         }
 
-        echo ReportView::tableCard(
+        $shown = count($rows);
+        echo ReportsPage::tableCard(
+            'Pagas sem NFS-e',
+            ReportsPage::count($total),
+            $total > 0 ? 'warn' : '',
+            $this->postButton('relatoriosExport', 'Exportar CSV', ['tab' => 'auditoria', 'cliente' => $cliente] + ReportsPage::periodParams($period), 'nfse-btn'),
             ['Fatura', 'Cliente', 'Pagamento', 'Gateway', ['Valor', 'nfse-num']],
             $rowsHtml,
-            'Nenhuma fatura encontrada para os critérios selecionados.',
-            '',
-            '',
-            '',
-            'nfse-rel-secao'
+            ['Nenhuma fatura encontrada para os critérios selecionados.'],
+            ReportsPage::footer($shown > 0
+                ? ($total > $shown ? 'Exibindo as <b>' . $shown . '</b> faturas mais recentes de <b>' . $total . '</b> (até 200).' : '<b>' . $shown . '</b> ' . ($shown === 1 ? 'fatura' : 'faturas') . ' (até 200).') . ' Abra a fatura para emitir a nota manualmente.'
+                : 'Nenhum resultado'),
+            'nfse-rel-auditoria'
+        );
+    }
+
+    /**
+     * Período das duas abas de Fatura × NFS-e (auditoria e nfse_nao_pagas): mês atual por padrão, mês
+     * anterior, todas as datas ou personalizado; mes=Y-m (resumo e links antigos da aba auditoria) é o
+     * mês inteiro. A aba auditoria filtra pela data de pagamento; nfse_nao_pagas, pela data de emissão.
+     *
+     * @param array<string, mixed> $query
+     * @return array{key: string, start: string, end: string}
+     */
+    public static function faturaNfsePeriod(array $query, string $today): array
+    {
+        return ReportsPage::rangePeriod($query, $today, 'mes_atual', true);
+    }
+
+    /** Aviso comum das duas abas de Fatura × NFS-e. */
+    public static function faturaNfseCallout(): string
+    {
+        return Ui::callout(
+            'info',
+            'O que fazer com cada divergência',
+            'Paga sem NFS-e: revise e emita manualmente na fatura, se for o caso. NFS-e de fatura não paga: quando cabível, cancele a nota à mão. ',
+            '<a href="addonmodules.php?module=OpenNfse&amp;action=alertas">Ver alertas de NFS-e</a>'
         );
     }
 
@@ -1961,11 +2019,19 @@ final class ReportsController
         }
 
         if ($tab === 'auditoria') {
-            [$selectedMonth, $dataInicial, $dataFinal] = $this->resolveAuditoriaMonthRange(trim((string) ($_REQUEST['mes'] ?? '')));
+            // Período da tela (datas ou periodo=todas); só mes, ou nada, continua sendo o mês (o atual sem mes).
+            $dataInicial = trim((string) ($_REQUEST['data_inicial'] ?? ''));
+            $dataFinal = trim((string) ($_REQUEST['data_final'] ?? ''));
+            if ((string) ($_REQUEST['periodo'] ?? '') === 'todas') {
+                $dataInicial = $dataFinal = '';
+            } elseif ($dataInicial === '' && $dataFinal === '') {
+                [, $dataInicial, $dataFinal] = $this->resolveAuditoriaMonthRange(trim((string) ($_REQUEST['mes'] ?? '')));
+            }
             $rows = (new ReportRepository())->listAuditoriaInvoices([
                 'data_inicial' => $dataInicial,
                 'data_final' => $dataFinal,
                 'gateways' => array_keys($this->getAuditoriaActiveGatewayMap()),
+                'cliente' => mb_substr(trim((string) ($_REQUEST['cliente'] ?? '')), 0, 120, 'UTF-8'),
             ], 5000);
             $gatewayMap = $this->getAuditoriaActiveGatewayMap();
 

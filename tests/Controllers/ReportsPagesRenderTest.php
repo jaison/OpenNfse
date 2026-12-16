@@ -18,7 +18,7 @@ use WHMCS\Database\Capsule;
  */
 final class ReportsPagesRenderTest extends TestCase
 {
-    private const PAGES_DONE = ['notas', 'falhas'];
+    private const PAGES_DONE = ['notas', 'falhas', 'fatura_nfse'];
 
     protected function setUp(): void
     {
@@ -169,6 +169,50 @@ final class ReportsPagesRenderTest extends TestCase
         $this->assertStringNotContainsString('invoices.php?action=edit&amp;id=103', $rejeitadas);
         $this->assertStringContainsString('<input type="hidden" name="visao" value="rejeitadas" />', $rejeitadas);
         $this->assertMatchesRegularExpression('/tab=falhas&amp;visao=rejeitadas&amp;cliente=Pad" aria-current="page"/', $rejeitadas);
+    }
+
+    public function testPagasSemNfseTemClienteECsv(): void
+    {
+        $html = self::render('auditoria', ['cliente' => 'Ana', 'data_inicial' => '2026-10-05', 'data_final' => '2026-10-20']);
+
+        $this->assertStringContainsString('<input type="text" name="cliente" value="Ana"', $html);
+        preg_match('/<form class="nfse-inline-form" method="post"[^>]*>(?:(?!<\/form>).)*relatoriosExport(?:(?!<\/form>).)*<\/form>/s', $html, $m);
+        $this->assertNotEmpty($m, 'botão Exportar CSV');
+        $this->assertStringContainsString('<input type="hidden" name="tab" value="auditoria" />', $m[0]);
+        $this->assertStringContainsString('<input type="hidden" name="cliente" value="Ana" />', $m[0]);
+        $this->assertStringContainsString('<input type="hidden" name="data_inicial" value="2026-10-05" />', $m[0]);
+        $this->assertStringContainsString('<input type="hidden" name="data_final" value="2026-10-20" />', $m[0]);
+        $this->assertStringContainsString('>Exportar CSV</button>', $m[0]);
+        $this->assertStringContainsString('aria-current="true">Personalizado</summary>', $html);
+
+        // Link antigo com mes: o mês inteiro.
+        $mes = self::render('auditoria', ['mes' => '2026-10']);
+        $this->assertStringContainsString('Período · 01/10 a 31/10/2026', $mes);
+    }
+
+    public function testPagasSemNfseFiltraPorCliente(): void
+    {
+        (new ReportRepository())->summaryAuditoriaInvoices(['cliente' => '42', 'gateways' => ['pix']]);
+
+        $this->assertContains(['c.id' => 42], Capsule::$wheres['tblinvoices as i'] ?? []);
+    }
+
+    public function testNfseDeFaturaNaoPagaAbreNoMesAtualComTodasAsDatas(): void
+    {
+        $today = date('Y-m-d');
+        $html = self::render('nfse_nao_pagas');
+
+        $this->assertStringContainsString('aria-current="true">Mês atual</a>', $html);
+        $this->assertStringContainsString('<input type="hidden" name="data_inicial" value="' . date('Y-m-01') . '" />', $html);
+        $this->assertStringContainsString('<input type="hidden" name="data_final" value="' . $today . '" />', $html);
+        $this->assertStringContainsString('tab=nfse_nao_pagas&amp;periodo=todas">Todas as datas</a>', $html);
+
+        $todas = self::render('nfse_nao_pagas', ['periodo' => 'todas']);
+        $this->assertStringContainsString('aria-current="true">Todas as datas</a>', $todas);
+        $this->assertStringContainsString('<input type="hidden" name="data_inicial" value="" />', $todas);
+        $this->assertStringContainsString('<input type="hidden" name="periodo" value="todas" />', $todas);
+        // As duas abas levam o mesmo período.
+        $this->assertStringContainsString('href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=auditoria&amp;periodo=todas"', $todas);
     }
 
     public function testFalhaTipo(): void

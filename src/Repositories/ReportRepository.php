@@ -1364,6 +1364,7 @@ final class ReportRepository
         }
 
         $this->applyDateFilter($q, (string) ($filters['data_inicial'] ?? ''), (string) ($filters['data_final'] ?? ''), 'i.datepaid');
+        $this->applyClientFilter($q, (string) ($filters['cliente'] ?? ''), 'c');
 
         return $q;
     }
