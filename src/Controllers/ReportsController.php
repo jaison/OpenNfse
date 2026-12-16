@@ -12,6 +12,7 @@ use OpenNfse\Repositories\ConfigRepository;
 use OpenNfse\Repositories\DpsApiAuditRepository;
 use OpenNfse\Repositories\FiscalHistoryRepository;
 use OpenNfse\Repositories\GroupServiceCodeRepository;
+use OpenNfse\Repositories\LogRepository;
 use OpenNfse\Repositories\NotaRepository;
 use OpenNfse\Repositories\PaymentGatewaySettingsRepository;
 use OpenNfse\Repositories\QueueRepository;
@@ -264,9 +265,19 @@ final class ReportsController
         try {
             $data = (new ReportsSummaryService($source))->build($period, $today);
         } catch (\Throwable $e) {
+            // O detalhe vai só para o log do addon (período e tipo do erro); a tela mostra a mensagem genérica.
+            try {
+                (new LogRepository())->insert(
+                    null,
+                    'RELATORIOS_RESUMO_ERROR',
+                    json_encode(['periodo' => $period['periodo'], 'start' => $period['start'], 'end' => $period['end'], 'erro' => get_class($e)], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: null,
+                    mb_substr($e->getMessage(), 0, 1000, 'UTF-8')
+                );
+            } catch (\Throwable $logError) {
+            }
             echo '<div class="nfse-ui nfse-page">'
                 . ReportsNav::render(self::RESUMO_TAB, [])
-                . Ui::callout('danger', 'Não foi possível montar o resumo', 'Abra os relatórios pelo submenu ou tente de novo. Detalhe: ' . $e->getMessage())
+                . Ui::callout('danger', '', 'Não foi possível montar o resumo agora. As abas de relatório continuam disponíveis no menu acima.')
                 . '</div>';
             return;
         }

@@ -363,6 +363,31 @@ final class ReportsSummaryServiceTest extends TestCase
         $this->assertStringContainsString('01/11 a 30/11/2026', $html);
     }
 
+    public function testFalhaAoMontarOResumoMostraMensagemGenericaEGravaLog(): void
+    {
+        $_GET = ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'resumo', 'periodo' => 'mes_anterior'];
+        $spy = new SpyReportsSummarySource();
+        $spy->error = new \RuntimeException('SQLSTATE[42S22]: coluna x desconhecida em /var/www/whmcs/secret');
+
+        ob_start();
+        (new ReportsController())->showResumo($spy, self::TODAY, 'tok');
+        $html = (string) ob_get_clean();
+
+        $this->assertStringContainsString('Não foi possível montar o resumo agora. As abas de relatório continuam disponíveis no menu acima.', $html);
+        $this->assertStringNotContainsString('SQLSTATE', $html);
+        $this->assertStringNotContainsString('/var/www', $html);
+        $this->assertStringNotContainsString('RuntimeException', $html);
+        // O submenu continua na tela.
+        $this->assertStringContainsString('<nav class="nfse-card nfse-relnav"', $html);
+
+        $logs = Capsule::$inserts['mod_opennfse_logs'] ?? [];
+        $this->assertCount(1, $logs);
+        $this->assertSame('RELATORIOS_RESUMO_ERROR', $logs[0]['tipo']);
+        $this->assertNull($logs[0]['nota_id']);
+        $this->assertSame(['periodo' => 'mes_anterior', 'start' => '2026-11-01', 'end' => '2026-11-30', 'erro' => 'RuntimeException'], json_decode((string) $logs[0]['request'], true));
+        $this->assertSame('SQLSTATE[42S22]: coluna x desconhecida em /var/www/whmcs/secret', $logs[0]['response']);
+    }
+
     /**
      * O resumo só lê pela fonte: nada de API (auditoria DPS, NSU, emissão) nem de leitura da pasta de XMLs.
      */

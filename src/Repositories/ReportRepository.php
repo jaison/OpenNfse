@@ -279,7 +279,10 @@ final class ReportRepository
             . "nk.emitida_em, CONCAT(nk.competencia, ' 00:00:00'), nk.created_at, h.created_at)";
         $notaRef = $this->notaReferenceDateExpression('n');
         $notaCancelRef = $this->notaReferenceDateExpression('nc');
-        $documento = "(%s.tipo_registro = 'EMISSAO' OR (%s.tipo_registro = 'CANCELAMENTO' AND %s.cancelado_em IS NOT NULL))";
+        // cancelado_em vazio conta como nulo, como no PHP do ZIP; o CAST evita comparar DATETIME com '' (erro 1525 no MySQL 8 estrito).
+        $documento = "(%s.tipo_registro = 'EMISSAO' OR (%s.tipo_registro = 'CANCELAMENTO' AND NULLIF(CAST(%s.cancelado_em AS CHAR), '') IS NOT NULL))";
+        // listHistoryChaves só exige cancelado_em não nulo.
+        $documentoNoHistorico = "(%s.tipo_registro = 'EMISSAO' OR (%s.tipo_registro = 'CANCELAMENTO' AND %s.cancelado_em IS NOT NULL))";
 
         $sql = 'SELECT COUNT(*) AS total,'
             . ' COALESCE(SUM(d.cancelada), 0) AS canceladas,'
@@ -291,7 +294,7 @@ final class ReportRepository
             . ' SELECT h.chave_acesso AS chave, MAX(i.total) AS valor, MAX(c.country) AS country,'
             . ' CASE WHEN EXISTS (SELECT 1 FROM mod_opennfse_notas_history hc'
             . ' JOIN tblinvoices ic ON ic.id = hc.invoiceid JOIN tblclients cc ON cc.id = hc.userid'
-            . " WHERE hc.chave_acesso = h.chave_acesso AND hc.tipo_registro = 'CANCELAMENTO' AND hc.cancelado_em IS NOT NULL)"
+            . " WHERE hc.chave_acesso = h.chave_acesso AND hc.tipo_registro = 'CANCELAMENTO' AND NULLIF(CAST(hc.cancelado_em AS CHAR), '') IS NOT NULL)"
             . ' OR EXISTS (SELECT 1 FROM mod_opennfse_notas nc'
             . ' JOIN tblinvoices inc ON inc.id = nc.invoiceid JOIN tblclients cnc ON cnc.id = nc.userid'
             . " WHERE nc.chave_acesso = h.chave_acesso AND nc.status = 'CANCELADA'"
@@ -314,7 +317,7 @@ final class ReportRepository
             . " WHERE n.status IN ('EMITIDA', 'CANCELADA')"
             . ' AND ' . $notaRef . ' >= ? AND ' . $notaRef . ' <= ?'
             . " AND (n.chave_acesso IS NULL OR n.chave_acesso = '' OR NOT EXISTS (SELECT 1 FROM mod_opennfse_notas_history hx"
-            . ' WHERE hx.chave_acesso = n.chave_acesso AND ' . sprintf($documento, 'hx', 'hx', 'hx') . '))'
+            . ' WHERE hx.chave_acesso = n.chave_acesso AND ' . sprintf($documentoNoHistorico, 'hx', 'hx', 'hx') . '))'
             . ') d';
 
         $rows = Capsule::connection()->select($sql, [$from, $to, $from, $to, $from, $to]);

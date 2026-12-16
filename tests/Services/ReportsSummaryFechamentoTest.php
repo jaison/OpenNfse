@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenNfse\Tests\Services;
 
 use OpenNfse\Controllers\ReportsController;
+use OpenNfse\Repositories\ReportRepository;
 use OpenNfse\Repositories\ReportsSummaryRepository;
 use OpenNfse\Services\FiscalDocumentReportService;
 use OpenNfse\Services\ReportsSummaryService;
@@ -12,11 +13,19 @@ use OpenNfse\Views\ReportsSummaryView;
 use PHPUnit\Framework\TestCase;
 use WHMCS\Database\Capsule;
 use WHMCS\Database\CapsuleConnectionStub;
+use WHMCS\Database\CapsuleQueryStub;
 
 /** Faixa "Fechamento contábil" do resumo: último mês fechado e ZIP por competência. */
 final class ReportsSummaryFechamentoTest extends TestCase
 {
     private const TODAY = '2026-12-16';
+
+    /** Data de referência do histórico em listHistoryDocuments (conferida em testSqlDoTesteEspelhaAsConsultasDoZip). */
+    private const HISTORY_REF = "COALESCE(h.emitida_em, CONCAT(h.competencia, ' 00:00:00'), nk.emitida_em, CONCAT(nk.competencia, ' 00:00:00'), nk.created_at, "
+        . "nid.emitida_em, CONCAT(nid.competencia, ' 00:00:00'), nid.created_at, h.created_at)";
+
+    /** Data de referência da nota em listNotas. */
+    private const NOTA_REF = "COALESCE(n.emitida_em, CONCAT(n.competencia, ' 00:00:00'), n.created_at)";
 
     protected function setUp(): void
     {
@@ -99,8 +108,9 @@ final class ReportsSummaryFechamentoTest extends TestCase
             }
         }
 
-        // A, B e C (reemissões da fatura 100), D (exterior), E (cancelada em dezembro) e F (sem histórico).
-        $this->assertSame(['total' => 6, 'canceladas' => 3, 'estrangeiras' => 1, 'valor' => 1050.0, 'valor_canceladas' => 680.0], $zip);
+        // A, B e C (reemissões da fatura 100), D (exterior), E (cancelada em dezembro), F (sem histórico) e
+        // I (cancelamento com cancelado_em vazio, que não conta).
+        $this->assertSame(['total' => 7, 'canceladas' => 3, 'estrangeiras' => 1, 'valor' => 1090.0, 'valor_canceladas' => 680.0], $zip);
         $this->assertSame($zip['total'], $card['total']);
         $this->assertSame($zip['canceladas'], $card['canceladas']);
         $this->assertSame($zip['total'] - $zip['canceladas'], $card['validas']);
@@ -109,14 +119,30 @@ final class ReportsSummaryFechamentoTest extends TestCase
         $this->assertSame($zip['valor_canceladas'], $card['valor_canceladas']);
 
         $html = ReportsSummaryView::render(['period' => ReportsSummaryService::resolvePeriod([], self::TODAY), 'fechamento' => $card] + self::emptyCards(), 'tok', self::TODAY);
-        $this->assertStringContainsString('R$ 1.050,00', $html);
-        $this->assertStringContainsString('6 notas emitidas em novembro', $html);
+        $this->assertStringContainsString('R$ 1.090,00', $html);
+        $this->assertStringContainsString('7 notas emitidas em novembro', $html);
         $this->assertStringContainsString('R$ 680,00', $html);
         $this->assertStringContainsString('3 notas canceladas depois de emitidas', $html);
-        $this->assertStringContainsString('3 válidas (1 para estrangeiros) e 3 canceladas', $html);
-        $this->assertStringContainsString('XMLs das 6 notas e dos 3 cancelamentos, em pastas', $html);
+        $this->assertStringContainsString('4 válidas (1 para estrangeiros) e 3 canceladas', $html);
+        $this->assertStringContainsString('XMLs das 7 notas e dos 3 cancelamentos, em pastas', $html);
         $this->assertStringContainsString('<code class="nfse-fech__file">nfse_xml_112026.zip</code>', $html);
         $this->assertStringContainsString('Competência = mês da data de emissão da nota. Só XML, sem PDF.', $html);
+    }
+
+    /**
+     * O stub do Capsule não executa o query builder (só grava as chamadas), então listHistoryDocuments,
+     * listNotas e listHistoryChaves não rodam no SQLite; zipDocuments() repete o SQL delas. Este teste quebra
+     * se o critério de data dessas consultas mudar sem o espelho do teste mudar junto.
+     */
+    public function testSqlDoTesteEspelhaAsConsultasDoZip(): void
+    {
+        $repo = new ReportRepository();
+        $filters = ['invoiceid' => '', 'data_inicial' => '2026-11-01', 'data_final' => '2026-11-30', 'status' => 'EMITIDA,CANCELADA', 'cliente' => ''];
+        $repo->listHistoryDocuments($filters, 20000);
+        $repo->listNotas($filters, 5000);
+
+        $this->assertSame([self::HISTORY_REF . ' >= ?', self::HISTORY_REF . ' <= ?'], CapsuleQueryStub::$whereRaws['mod_opennfse_notas_history as h'] ?? []);
+        $this->assertSame([self::NOTA_REF . ' >= ?', self::NOTA_REF . ' <= ?'], CapsuleQueryStub::$whereRaws['mod_opennfse_notas as n'] ?? []);
     }
 
     private static function fixtureDb(): \PDO
@@ -131,7 +157,7 @@ final class ReportsSummaryFechamentoTest extends TestCase
             . ' chave_acesso TEXT, xml_path TEXT, cancel_xml_path TEXT, competencia TEXT, emitida_em TEXT, cancelado_em TEXT, created_at TEXT)');
 
         $pdo->exec("INSERT INTO tblclients VALUES (1, 'BR'), (2, 'US')");
-        $pdo->exec('INSERT INTO tblinvoices VALUES (100, 300), (101, 50), (102, 80), (103, 20), (104, 999), (105, 777)');
+        $pdo->exec('INSERT INTO tblinvoices VALUES (100, 300), (101, 50), (102, 80), (103, 20), (104, 999), (105, 777), (106, 40)');
 
         $nota = $pdo->prepare('INSERT INTO mod_opennfse_notas (id, invoiceid, userid, status, chave_acesso, xml_path, cancel_xml_path, emitida_em, cancelado_em, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
         $notas = [
@@ -141,6 +167,7 @@ final class ReportsSummaryFechamentoTest extends TestCase
             [4, 103, 1, 'EMITIDA', 'F', 'f.xml', null, '2026-11-15 10:00:00', null, '2026-11-15 10:00:00'],
             [5, 104, 1, 'CANCELADA', 'G', 'g.xml', 'g-canc.xml', '2026-10-20 10:00:00', '2026-11-02 09:00:00', '2026-10-20 10:00:00'],
             [6, 105, 1, 'EMITIDA', 'H', 'h.xml', null, '2026-12-01 10:00:00', null, '2026-12-01 10:00:00'],
+            [7, 106, 1, 'EMITIDA', 'I', 'i.xml', null, '2026-11-20 10:00:00', null, '2026-11-20 10:00:00'],
         ];
         foreach ($notas as $row) {
             $nota->execute($row);
@@ -162,6 +189,9 @@ final class ReportsSummaryFechamentoTest extends TestCase
             [104, 1, 'EMISSAO', 'G', 'g.xml', null, '2026-10-20 10:00:00', null, '2026-10-20 10:00:00'],
             [104, 1, 'CANCELAMENTO', 'G', 'g.xml', 'g-canc.xml', '2026-10-20 10:00:00', '2026-11-02 09:00:00', '2026-11-02 09:00:00'],
             [105, 1, 'EMISSAO', 'H', 'h.xml', null, '2026-12-01 10:00:00', null, '2026-12-01 10:00:00'],
+            // I: registro de cancelamento com cancelado_em vazio, que o ZIP ignora; a nota continua válida.
+            [106, 1, 'EMISSAO', 'I', 'i.xml', null, '2026-11-20 10:00:00', null, '2026-11-20 10:00:00'],
+            [106, 1, 'CANCELAMENTO', 'I', 'i.xml', 'i-canc.xml', '2026-11-20 10:00:00', '', '2026-11-21 10:00:00'],
         ];
         foreach ($registros as $row) {
             $history->execute($row);
@@ -180,8 +210,7 @@ final class ReportsSummaryFechamentoTest extends TestCase
     {
         $documento = "(h.tipo_registro = 'EMISSAO' OR (h.tipo_registro = 'CANCELAMENTO' AND h.cancelado_em IS NOT NULL))";
         $cols = 'h.id, h.invoiceid, h.userid, h.tipo_registro, h.chave_acesso, h.xml_path, h.cancel_xml_path, h.emitida_em, h.cancelado_em, c.country';
-        $ref = "COALESCE(h.emitida_em, CONCAT(h.competencia, ' 00:00:00'), nk.emitida_em, CONCAT(nk.competencia, ' 00:00:00'), nk.created_at,"
-            . " nid.emitida_em, CONCAT(nid.competencia, ' 00:00:00'), nid.created_at, h.created_at)";
+        $ref = self::HISTORY_REF;
         $stmt = $pdo->prepare('SELECT ' . $cols . ' FROM mod_opennfse_notas_history h JOIN tblinvoices i ON i.id = h.invoiceid JOIN tblclients c ON c.id = h.userid'
             . ' LEFT JOIN mod_opennfse_notas nk ON nk.chave_acesso = h.chave_acesso'
             . ' LEFT JOIN mod_opennfse_notas nid ON nid.id = h.nota_id AND h.chave_acesso IS NULL'
@@ -211,7 +240,7 @@ final class ReportsSummaryFechamentoTest extends TestCase
             }
         }
 
-        $notaRef = "COALESCE(n.emitida_em, CONCAT(n.competencia, ' 00:00:00'), n.created_at)";
+        $notaRef = self::NOTA_REF;
         $stmt = $pdo->prepare('SELECT n.invoiceid, n.userid, n.status, n.emitida_em, n.cancelado_em, n.chave_acesso, n.xml_path, n.cancel_xml_path, i.total AS invoice_total, c.country'
             . ' FROM mod_opennfse_notas n JOIN tblinvoices i ON i.id = n.invoiceid JOIN tblclients c ON c.id = n.userid'
             . " WHERE n.status IN ('EMITIDA', 'CANCELADA') AND " . $notaRef . ' >= ? AND ' . $notaRef . ' <= ? ORDER BY ' . $notaRef . ' DESC');

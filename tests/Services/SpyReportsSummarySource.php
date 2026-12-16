@@ -27,6 +27,8 @@ final class SpyReportsSummarySource implements ReportsSummarySource
     public array $competencia = ['total' => 0, 'canceladas' => 0, 'estrangeiras' => 0, 'valor_emitidas' => 0.0, 'valor_canceladas' => 0.0];
     /** @var array<string, int|array{validas: int, canceladas: int}> número sozinho = só válidas */
     public array $porDia = [];
+    /** Erro lançado por falhas(), para testar a tela de falha do resumo. */
+    public ?\Throwable $error = null;
     /** @var array<string, mixed>|null */
     public ?array $ultimaDps = null;
     /** @var array<string, array<string, mixed>> */
@@ -37,6 +39,9 @@ final class SpyReportsSummarySource implements ReportsSummarySource
     public function falhas(int $limit): array
     {
         $this->calls[] = 'falhas';
+        if ($this->error !== null) {
+            throw $this->error;
+        }
         return array_slice($this->falhas, 0, $limit);
     }
 
