@@ -39,7 +39,7 @@ add_hook('AdminAreaHeadOutput', 1, static function (array $vars) {
     if ($base === '') {
         return $titleStyle;
     }
-    return '<link rel="stylesheet" type="text/css" href="' . htmlspecialchars($base . '/modules/addons/OpenNfse/assets/nfse-ui.css', ENT_QUOTES, 'UTF-8') . '?v=38" />' . $titleStyle;
+    return '<link rel="stylesheet" type="text/css" href="' . htmlspecialchars($base . '/modules/addons/OpenNfse/assets/nfse-ui.css', ENT_QUOTES, 'UTF-8') . '?v=39" />' . $titleStyle;
 });
 
 // Item "OpenNfse" no menu principal do admin, com o estado da emissão (AdminTopMenuHook).
@@ -158,7 +158,7 @@ add_hook('ClientAreaHeadOutput', 1, static function (array $vars) {
     if ($base === '') {
         return '';
     }
-    return '<link rel="stylesheet" type="text/css" href="' . htmlspecialchars($base . '/modules/addons/OpenNfse/assets/nfse-ui.css', ENT_QUOTES, 'UTF-8') . '?v=38" />';
+    return '<link rel="stylesheet" type="text/css" href="' . htmlspecialchars($base . '/modules/addons/OpenNfse/assets/nfse-ui.css', ENT_QUOTES, 'UTF-8') . '?v=39" />';
 });
 
 add_hook('ClientAreaPrimaryNavbar', 1, static function ($primaryNavbar) {
