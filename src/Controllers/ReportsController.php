@@ -204,7 +204,7 @@ final class ReportsController
     ];
 
     /** Abas que ainda usam o cabeçalho antigo (as demais desenham o cabeçalho de ReportsPage). */
-    private const LEGACY_HEADER_TABS = ['historico_fiscal', 'auditoria', NfseNaoPagasReportController::TAB, 'auditoria_api_dps', 'xml_auditoria', 'falhas', 'logs'];
+    private const LEGACY_HEADER_TABS = ['historico_fiscal', 'auditoria', NfseNaoPagasReportController::TAB, 'auditoria_api_dps', 'xml_auditoria', 'logs'];
 
     /** Aba pedida na URL; ausente ou desconhecida abre o resumo. */
     public static function resolveTab(mixed $tab): string
@@ -517,15 +517,29 @@ final class ReportsController
     }
 
 
+    /** Visões da página Falhas: visao= na URL => [rótulo, frase da aba]. */
+    public const FALHAS_VISOES = [
+        '' => ['Todas', 'Falhas abertas'],
+        ReportRepository::FALHA_ERRO_API => ['Erro na API', 'Sem resposta ou erro técnico'],
+        ReportRepository::FALHA_REJEITADA => ['Rejeitadas', 'Recusadas pela Receita'],
+    ];
+
+    /** Linhas que a tela de Falhas mostra (as mais recentes) e que ela lê para separar as visões. */
+    private const FALHAS_SHOWN = 200;
+    private const FALHAS_READ = 500;
+
     public function showRelatorioFalhas(bool $embedded = false): void
     {
         if (!$embedded) {
             $this->redirectRelatorios('falhas');
         }
 
-        $dataInicial = trim((string) ($_REQUEST['data_inicial'] ?? ''));
-        $dataFinal = trim((string) ($_REQUEST['data_final'] ?? ''));
+        $today = date('Y-m-d');
+        $period = ReportsPage::rangePeriod($_REQUEST, $today, 'todas');
+        $dataInicial = $period['start'];
+        $dataFinal = $period['end'];
         $cliente = trim((string) ($_REQUEST['cliente'] ?? ''));
+        $visao = self::falhasVisao($_REQUEST['visao'] ?? '');
 
         $filters = [
             'data_inicial' => $dataInicial,
@@ -533,15 +547,61 @@ final class ReportsController
             'cliente' => $cliente,
         ];
 
-        $rows = (new ReportRepository())->listFalhas($filters, 200);
+        // Mesma fonte de antes (listFalhas): lê até 500 para separar as visões e mostra as 200 mais recentes.
+        $all = (new ReportRepository())->listFalhas($filters, self::FALHAS_READ);
+        $capped = count($all) >= self::FALHAS_READ;
+        $byType = [ReportRepository::FALHA_ERRO_API => [], ReportRepository::FALHA_REJEITADA => []];
+        foreach ($all as $row) {
+            $byType[ReportRepository::falhaTipo($row)][] = $row;
+        }
+        $visible = $visao === '' ? $all : $byType[$visao];
+        $rows = array_slice($visible, 0, self::FALHAS_SHOWN);
 
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'falhas']],
-            Ui::field('Data inicial', Ui::input('data_inicial', $dataInicial, 'date'))
-            . Ui::field('Data final', Ui::input('data_final', $dataFinal, 'date'))
-            . Ui::field('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Cliente (ID ou nome)'], 'nfse-input--w-lg')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=falhas']),
+        echo ReportsPage::header('falhas', ReportsPage::rangePicker('falhas', $period, ['mes_atual', 'mes_anterior', 'todas', 'personalizado'], ['cliente' => $cliente, 'visao' => $visao], $today, 'todas as falhas abertas'));
+
+        $counts = ['' => count($all), ReportRepository::FALHA_ERRO_API => count($byType[ReportRepository::FALHA_ERRO_API]), ReportRepository::FALHA_REJEITADA => count($byType[ReportRepository::FALHA_REJEITADA])];
+        $items = [];
+        foreach (self::FALHAS_VISOES as $key => [$label, $desc]) {
+            $items[] = [
+                'label' => $label,
+                'desc' => $desc,
+                'href' => ReportsPage::url('falhas', $_GET, ['visao' => $key, 'cliente' => $cliente]),
+                'current' => $key === $visao,
+                'count' => ReportsPage::count($counts[$key], $capped),
+                'tone' => $key === '' && $counts[$key] > 0 ? 'danger' : 'neutro',
+            ];
+        }
+        echo ReportsPage::tabs($items, 'Tipos de falha');
+
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'falhas', 'visao' => $visao] + ReportsPage::periodParams($period),
+            ReportsPage::wideField('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Nome ou ID do cliente'])),
+            ReportsPage::url('falhas', [], ReportsPage::periodParams($period) + ['visao' => $visao]),
             'Filtros das falhas'
+        );
+
+        $oldest = null;
+        foreach ($visible as $row) {
+            if ($oldest === null || (string) ($row['data'] ?? '') < (string) ($oldest['data'] ?? '')) {
+                $oldest = $row;
+            }
+        }
+        echo ReportsPage::kpis([['items' => [
+            ['label' => 'Falhas abertas', 'value' => ReportsPage::count($counts[''], $capped), 'sub' => 'uma linha por fatura', 'tone' => $counts[''] > 0 ? 'danger' : 'zero'],
+            ['label' => 'Erro na API', 'value' => ReportsPage::count($counts[ReportRepository::FALHA_ERRO_API], $capped), 'sub' => 'sem resposta ou erro técnico', 'tone' => $counts[ReportRepository::FALHA_ERRO_API] > 0 ? '' : 'zero'],
+            ['label' => 'Rejeitadas', 'value' => ReportsPage::count($counts[ReportRepository::FALHA_REJEITADA], $capped), 'sub' => 'recusadas pela Receita', 'tone' => $counts[ReportRepository::FALHA_REJEITADA] > 0 ? '' : 'zero'],
+            [
+                'label' => 'Mais antiga',
+                'value' => $oldest !== null ? $this->formatDate((string) ($oldest['data'] ?? ''), 'd/m') : '—',
+                'sub' => $oldest !== null && (int) ($oldest['invoiceid'] ?? 0) > 0 ? 'fatura #' . (int) $oldest['invoiceid'] : '',
+                'tone' => $oldest === null ? 'zero' : '',
+            ],
+        ]]]);
+
+        echo ReportsPage::fold(
+            'Regra desta lista',
+            'Notas com erro ou rejeitadas ainda pendentes e itens da fila com erro; uma linha por fatura, até 200 mais recentes.',
+            '<p class="nfse-rel-note">Rejeitada: nota com status REJEITADA (a Receita recusou a DPS). Erro na API: nota com status ERRO ou só o item da fila com erro, sem nota (sem resposta ou erro técnico). As contagens vêm das ' . self::FALHAS_READ . ' falhas mais recentes.</p>'
         );
 
         $rowsHtml = '';
@@ -556,33 +616,43 @@ final class ReportsController
             if (mb_strlen($erro) > 220) {
                 $erro = mb_substr($erro, 0, 220) . '...';
             }
+            $tipo = ReportRepository::falhaTipo($row);
 
             $rowsHtml .= '<tr>'
                 . '<td class="nfse-nowrap">' . Ui::h($dataFmt) . '</td>'
-                . '<td>' . ReportView::invoiceLink($invoiceId) . '</td>'
-                . '<td class="nfse-break">' . Ui::h($clienteNome) . '</td>'
+                . '<td>' . ReportsPage::invoiceAndClient($invoiceId, $clienteNome) . '</td>'
+                . '<td class="nfse-nowrap">' . Ui::badge($tipo === ReportRepository::FALHA_REJEITADA ? 'Rejeitada' : 'Erro na API', 'danger') . '</td>'
                 . '<td class="nfse-break">' . Ui::h($erro) . '</td>'
                 . '</tr>';
         }
 
         $count = count($rows);
-        echo ReportView::tableCard(
-            ['Data', 'Fatura', 'Cliente', 'Erro'],
+        $title = $visao === '' ? 'Falhas abertas' : self::FALHAS_VISOES[$visao][0];
+        echo ReportsPage::tableCard(
+            $title,
+            ReportsPage::count(count($visible), $capped),
+            count($visible) > 0 ? 'danger' : '',
+            $this->postButton('relatoriosExport', 'Exportar CSV', [
+                'tab' => 'falhas',
+                'data_inicial' => $dataInicial,
+                'data_final' => $dataFinal,
+                'cliente' => $cliente,
+                'visao' => $visao,
+            ], 'nfse-btn'),
+            ['Data', 'Fatura e cliente', 'Tipo', 'Erro'],
             $rowsHtml,
-            'Nenhuma falha encontrada para os critérios selecionados.',
-            '',
-            '',
-            Ui::tableFooter(
-                $count > 0 ? 'Exibindo <b>' . $count . '</b> falhas (até 200 mais recentes)' : 'Nenhum resultado',
-                $this->postButton('relatoriosExport', 'Exportar CSV', [
-                    'tab' => 'falhas',
-                    'data_inicial' => $dataInicial,
-                    'data_final' => $dataFinal,
-                    'cliente' => $cliente,
-                ])
-            ),
-            'nfse-rel-secao'
+            ['Nenhuma falha encontrada para os critérios selecionados.'],
+            ReportsPage::footer($count > 0 ? 'Exibindo <b>' . $count . '</b> ' . ($count === 1 ? 'falha' : 'falhas') . ' (até 200 mais recentes). Clique na fatura para corrigir e reemitir.' : 'Nenhum resultado'),
+            'nfse-rel-falhas'
         );
+    }
+
+    /** Visão pedida na URL (visao=erro_api|rejeitadas); desconhecida vira "Todas". */
+    public static function falhasVisao(mixed $value): string
+    {
+        $value = is_scalar($value) ? trim((string) $value) : '';
+
+        return isset(self::FALHAS_VISOES[$value]) ? $value : '';
     }
 
 
@@ -1923,6 +1993,11 @@ final class ReportsController
                 'data_final' => $dataFinal,
                 'cliente' => $cliente,
             ], 5000);
+            // Visão da tela (Erro na API ou Rejeitadas): a mesma regra de ReportRepository::falhaTipo().
+            $visao = self::falhasVisao($_REQUEST['visao'] ?? '');
+            if ($visao !== '') {
+                $rows = array_values(array_filter($rows, static fn (array $r): bool => ReportRepository::falhaTipo($r) === $visao));
+            }
 
             fputcsv($out, ['data', 'cliente', 'invoiceid', 'erro'], ';');
             foreach ($rows as $r) {

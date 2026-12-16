@@ -395,6 +395,7 @@ final class ReportRepository
             ->select([
                 'n.invoiceid',
                 'n.userid',
+                'n.status as nota_status',
                 'n.updated_at as data',
                 'n.erro_api as erro',
                 'c.companyname',
@@ -407,7 +408,7 @@ final class ReportRepository
 
         $notas = [];
         foreach ($notaQ->orderBy('n.updated_at', 'desc')->limit($limit)->get() as $r) {
-            $notas[] = (array) $r;
+            $notas[] = ['origem' => 'nota'] + (array) $r;
         }
 
         $queueQ = $this->falhasQueueQuery()
@@ -426,10 +427,31 @@ final class ReportRepository
 
         $queues = [];
         foreach ($queueQ->orderBy('q.updated_at', 'desc')->limit($limit)->get() as $r) {
-            $queues[] = (array) $r;
+            $queues[] = ['origem' => 'fila'] + (array) $r;
         }
 
         return self::falhasPorFatura($notas, $queues, $limit);
+    }
+
+    /** Tipo de falha "Rejeitada" (recusada pela Receita) e "Erro na API" (sem resposta ou erro técnico). */
+    public const FALHA_REJEITADA = 'rejeitadas';
+    public const FALHA_ERRO_API = 'erro_api';
+
+    /**
+     * Tipo de uma linha de listFalhas(): Rejeitada quando a linha é de uma nota com status REJEITADA
+     * (a Receita recusou a DPS); Erro na API nos demais casos, ou seja, nota com status ERRO ou só o item
+     * da fila em ERROR (sem nota: a chamada nem chegou a gerar resposta da Receita). Como a linha da nota
+     * prevalece sobre a da fila da mesma fatura (falhasPorFatura), vale o status da nota.
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function falhaTipo(array $row): string
+    {
+        $isNota = (string) ($row['origem'] ?? '') === 'nota';
+
+        return $isNota && strtoupper(trim((string) ($row['nota_status'] ?? ''))) === 'REJEITADA'
+            ? self::FALHA_REJEITADA
+            : self::FALHA_ERRO_API;
     }
 
     /**

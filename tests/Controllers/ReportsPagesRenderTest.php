@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenNfse\Tests\Controllers;
 
 use OpenNfse\Controllers\ReportsController;
+use OpenNfse\Repositories\ReportRepository;
 use OpenNfse\Tests\Views\ReportsPageTest;
 use OpenNfse\Views\ReportsNav;
 use OpenNfse\Views\ReportsPage;
@@ -17,7 +18,7 @@ use WHMCS\Database\Capsule;
  */
 final class ReportsPagesRenderTest extends TestCase
 {
-    private const PAGES_DONE = ['notas'];
+    private const PAGES_DONE = ['notas', 'falhas'];
 
     protected function setUp(): void
     {
@@ -134,5 +135,49 @@ final class ReportsPagesRenderTest extends TestCase
         $cancel = self::render('cancelamentos');
         $this->assertStringContainsString('aria-current="true">Todas as datas</a>', $cancel);
         $this->assertStringContainsString('>Baixar XMLs (ZIP)</button>', $cancel);
+    }
+
+    private static function falhasRows(): void
+    {
+        Capsule::$rows['mod_opennfse_notas as n'] = [
+            (object) ['invoiceid' => 101, 'nota_status' => 'REJEITADA', 'data' => '2026-12-15 10:00:00', 'erro' => 'E0712 rejeitada', 'companyname' => 'Padaria'],
+            (object) ['invoiceid' => 102, 'nota_status' => 'ERRO', 'data' => '2026-12-14 10:00:00', 'erro' => 'HTTP 500', 'companyname' => 'Studio'],
+        ];
+        Capsule::$rows['mod_opennfse_queue as q'] = [
+            (object) ['invoiceid' => 103, 'data' => '2026-12-16 10:00:00', 'erro' => 'Tempo esgotado', 'companyname' => 'Mercado'],
+            (object) ['invoiceid' => 101, 'data' => '2026-12-13 10:00:00', 'erro' => 'fila', 'companyname' => 'Padaria'],
+        ];
+    }
+
+    public function testFalhasSeparaErroNaApiERejeitadas(): void
+    {
+        self::falhasRows();
+        $html = self::render('falhas');
+
+        $this->assertStringContainsString('<span class="nfse-reltabs__label">Todas</span><span class="nfse-badge nfse-badge--danger">3</span>', $html);
+        $this->assertStringContainsString('<span class="nfse-reltabs__label">Erro na API</span><span class="nfse-badge nfse-badge--neutro">2</span>', $html);
+        $this->assertStringContainsString('<span class="nfse-reltabs__label">Rejeitadas</span><span class="nfse-badge nfse-badge--neutro">1</span>', $html);
+        $this->assertStringContainsString('aria-current="true">Todas as datas</a>', $html);
+        $this->assertStringContainsString('<div class="nfse-relkpi__label">Mais antiga</div><div class="nfse-relkpi__value">14/12</div><div class="nfse-relkpi__sub">fatura #102</div>', $html);
+        $this->assertSame(1, substr_count($html, '>Rejeitada</span>'));
+        $this->assertSame(2, substr_count($html, '>Erro na API</span></td>'));
+        $this->assertStringContainsString('<details class="nfse-card nfse-relfold"><summary class="nfse-relfold__summary"><span class="nfse-relfold__title">Regra desta lista</span>', $html);
+
+        self::falhasRows();
+        $rejeitadas = self::render('falhas', ['visao' => 'rejeitadas', 'cliente' => 'Pad']);
+        $this->assertStringContainsString('invoices.php?action=edit&amp;id=101', $rejeitadas);
+        $this->assertStringNotContainsString('invoices.php?action=edit&amp;id=103', $rejeitadas);
+        $this->assertStringContainsString('<input type="hidden" name="visao" value="rejeitadas" />', $rejeitadas);
+        $this->assertMatchesRegularExpression('/tab=falhas&amp;visao=rejeitadas&amp;cliente=Pad" aria-current="page"/', $rejeitadas);
+    }
+
+    public function testFalhaTipo(): void
+    {
+        $this->assertSame('rejeitadas', ReportRepository::falhaTipo(['origem' => 'nota', 'nota_status' => 'REJEITADA']));
+        $this->assertSame('erro_api', ReportRepository::falhaTipo(['origem' => 'nota', 'nota_status' => 'ERRO']));
+        $this->assertSame('erro_api', ReportRepository::falhaTipo(['origem' => 'fila']));
+        $this->assertSame('erro_api', ReportRepository::falhaTipo(['nota_status' => 'REJEITADA']));
+        $this->assertSame('', ReportsController::falhasVisao('xpto'));
+        $this->assertSame('rejeitadas', ReportsController::falhasVisao(' rejeitadas '));
     }
 }
