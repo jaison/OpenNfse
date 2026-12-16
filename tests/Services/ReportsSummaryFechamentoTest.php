@@ -262,8 +262,15 @@ final class ReportsSummaryFechamentoTest extends TestCase
         ], ReportsController::competenciaZipParams('2026-11-01', '2026-11-30'));
         $this->assertSame('nfse_xml_112026.zip', ReportsController::competenciaZipFilename('2026-11-01'));
 
-        // A faixa vem antes dos 6 cards.
-        $this->assertLessThan(strpos($html, 'nfse-resumo__grid'), strpos($html, 'nfse-fech'));
+        // Ordem: a faixa é o primeiro bloco; depois o título com o período (chips e Personalizado); depois os 6 cards.
+        $fech = strpos($html, '<section class="nfse-card nfse-fech"');
+        $head = strpos($html, '<div class="nfse-resumo__head">');
+        $grid = strpos($html, '<div class="nfse-resumo__grid">');
+        $this->assertSame(strlen('<div class="nfse-ui nfse-page nfse-resumo">'), $fech);
+        $this->assertGreaterThan($fech, $head);
+        $this->assertGreaterThan($head, strpos($html, 'Resumo de dezembro de 2026'));
+        $this->assertGreaterThan($head, strpos($html, '<summary class="nfse-chip">Personalizado</summary>'));
+        $this->assertGreaterThan(strpos($html, 'Personalizado</summary>'), $grid);
     }
 
     public function testBancoVazioMostraEstadoVazioEMantemOBotao(): void

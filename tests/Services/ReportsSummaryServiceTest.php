@@ -123,7 +123,10 @@ final class ReportsSummaryServiceTest extends TestCase
         $html = ReportsSummaryView::render($data, 'tok', self::TODAY);
         $this->assertStringContainsString('Resumo de dezembro de 2026', $html);
         $this->assertStringContainsString('Nenhuma falha aberta.', $html);
-        $this->assertStringContainsString('Nenhuma divergência entre pagamento e nota no período.', $html);
+        // Textos retirados do resumo.
+        $this->assertStringNotContainsString('Nenhuma divergência entre pagamento e nota', $html);
+        $this->assertStringNotContainsString('Comece pelos cards', $html);
+        $this->assertStringNotContainsString('É o relatório usado no fechamento contábil', $html);
         $this->assertStringContainsString('Nenhuma nota emitida ou cancelada no período.', $html);
         $this->assertStringContainsString('nenhuma conferência das DPS registrada', $html);
         $this->assertStringContainsString('Nenhuma requisição registrada no período.', $html);

@@ -34,10 +34,11 @@ final class ReportsSummaryView
     {
         $period = $data['period'];
         $html = '<div class="nfse-ui nfse-page nfse-resumo">';
-        $html .= self::header($period, $today);
+        // O fechamento vem antes do título: o período escolhido vale só para os 6 cards.
         if (isset($data['fechamento'])) {
             $html .= self::fechamentoCard($data['fechamento'], $token);
         }
+        $html .= self::header($period, $today);
         $html .= '<div class="nfse-resumo__grid">';
         $html .= self::falhasCard($data['falhas']);
         $html .= self::faturaNfseCard($data['fatura_nfse'], $period);
@@ -70,7 +71,6 @@ final class ReportsSummaryView
         $html = '<div class="nfse-resumo__head">';
         $html .= '<div class="nfse-resumo__headtext">';
         $html .= '<h2 class="nfse-resumo__title">' . Ui::h(ReportsSummaryService::title($period)) . '</h2>';
-        $html .= '<div class="nfse-resumo__summary">Comece pelos cards com selo vermelho ou amarelo: eles mostram o que precisa de ação no período.</div>';
         $html .= '</div>';
 
         $html .= '<div class="nfse-resumo__period">';
@@ -187,9 +187,6 @@ final class ReportsSummaryView
             $naoPagas > 0
         );
         $preview .= '</div>';
-        if ($divergencias === 0) {
-            $preview .= self::emptyText('Nenhuma divergência entre pagamento e nota' . $scope . '.');
-        }
 
         $target = $pagas === 0 && $naoPagas > 0 ? self::tabUrl(NfseNaoPagasReportController::TAB, $period) : self::tabUrl('auditoria', $period, true);
 
@@ -255,7 +252,7 @@ final class ReportsSummaryView
             'id' => 'notas',
             'icon' => 'notas',
             'title' => 'Notas do período',
-            'text' => 'Notas emitidas e canceladas no período, com o valor total. É o relatório usado no fechamento contábil.',
+            'text' => 'Notas emitidas e canceladas no período, com o valor total.',
             'number' => $number,
             'preview' => $preview,
             'actions' => Ui::button('Ver notas', [], ['href' => self::tabUrl('emitidas', $period)]) . $export,
