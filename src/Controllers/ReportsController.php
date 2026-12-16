@@ -87,7 +87,7 @@ final class ReportsController
      * Filtros de período que as abas de Relatórios compartilham e que o submenu
      * leva de uma aba para outra: datas (data_inicial/data_final) e mês (mes).
      */
-    public const SUBNAV_KEPT_FILTERS = ['data_inicial', 'data_final', 'mes'];
+    public const SUBNAV_KEPT_FILTERS = ['data_inicial', 'data_final', 'mes', 'periodo'];
 
     /**
      * Link de uma aba do submenu de Relatórios. Leva só module, action, tab e os

@@ -42,7 +42,7 @@ final class ReportsNavTest extends TestCase
     /** @return array<int, string> */
     private static function currentLabels(string $html): array
     {
-        preg_match_all('/<a class="nfse-relnav__(?:item|subitem)"[^>]*aria-current="[^"]+"[^>]*>(?:<span class="nfse-relnav__label">)?([^<]+)/', $html, $m);
+        preg_match_all('/<a class="nfse-relnav__item"[^>]*aria-current="[^"]+"[^>]*>(?:<span class="nfse-relnav__label">)?([^<]+)/', $html, $m);
 
         return $m[1];
     }
@@ -79,17 +79,17 @@ final class ReportsNavTest extends TestCase
      * @dataProvider groupedTabs
      * @param array<int, string> $subLabels
      */
-    public function testAbaAgrupadaMarcaOItemEMostraASegundaLinha(string $tab, string $group, array $subLabels, string $currentSub): void
+    public function testAbaAgrupadaMarcaOItemSemSegundaLinha(string $tab, string $group, array $subLabels, string $currentSub): void
     {
         $html = ReportsNav::render($tab, []);
 
-        $this->assertSame([$group, $currentSub], self::currentLabels($html));
-        $this->assertStringContainsString('<div class="nfse-relnav__sub" role="group" aria-label="' . htmlspecialchars($group, ENT_QUOTES, 'UTF-8') . '">', $html);
-        preg_match_all('/<a class="nfse-relnav__subitem"[^>]*>([^<]+)<\/a>/', $html, $m);
-        $this->assertSame($subLabels, $m[1]);
-        $this->assertStringContainsString('href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=' . $tab . '" aria-current="page">' . htmlspecialchars($currentSub, ENT_QUOTES, 'UTF-8') . '</a>', $html);
+        // As abas internas da página substituem a segunda linha do submenu.
+        $this->assertSame([$group], self::currentLabels($html));
+        $this->assertStringNotContainsString('nfse-relnav__sub', $html);
+        $this->assertStringNotContainsString($currentSub . '</a>', $html);
         $this->assertSame(1, substr_count($html, 'aria-current="true"'));
-        $this->assertSame(1, substr_count($html, 'aria-current="page"'));
+        $this->assertSame(0, substr_count($html, 'aria-current="page"'));
+        $this->assertSame($subLabels, array_values(ReportsNav::GROUPS[ReportsNav::groupOf($tab)]['tabs']));
     }
 
     public function testItemAgrupadoAbreAPrimeiraAba(): void

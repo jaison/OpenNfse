@@ -8,14 +8,15 @@ use OpenNfse\Controllers\ReportsController;
 
 /**
  * Submenu dentro de uma aba de Relatórios: "← Resumo" e os 6 relatórios na ordem dos cards do resumo.
- * Item que agrupa mais de uma aba ganha uma segunda linha para alternar entre as abas originais.
+ * Item que agrupa mais de uma aba fica marcado em todas elas; a troca entre as abas originais é feita
+ * pelas abas internas da página (ReportsPage::groupTabs).
  * Todos os links passam por ReportsController::subnavUrl() (só tab e filtros de período).
  * Não acessa o banco: as contagens chegam prontas.
  */
 final class ReportsNav
 {
     /**
-     * Itens do submenu, na ordem dos cards. tabs: aba original => rótulo na segunda linha; a primeira
+     * Itens do submenu, na ordem dos cards. tabs: aba original => rótulo da aba interna; a primeira
      * é a que o item abre.
      */
     public const GROUPS = [
@@ -66,15 +67,6 @@ final class ReportsNav
             $html .= '</a>';
         }
         $html .= '</div>';
-
-        if ($activeGroup !== '' && count(self::GROUPS[$activeGroup]['tabs']) > 1) {
-            $html .= '<div class="nfse-relnav__sub" role="group" aria-label="' . Ui::h(self::GROUPS[$activeGroup]['label']) . '">';
-            foreach (self::GROUPS[$activeGroup]['tabs'] as $tab => $label) {
-                $html .= '<a class="nfse-relnav__subitem" href="' . Ui::h(ReportsController::subnavUrl($tab, $query)) . '"'
-                    . ($tab === $activeTab ? ' aria-current="page"' : '') . '>' . Ui::h($label) . '</a>';
-            }
-            $html .= '</div>';
-        }
 
         return $html . '</nav>';
     }

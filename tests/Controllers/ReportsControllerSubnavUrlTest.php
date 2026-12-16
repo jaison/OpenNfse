@@ -93,6 +93,6 @@ final class ReportsControllerSubnavUrlTest extends TestCase
 
     public function testListaPermitidaEhSoDePeriodo(): void
     {
-        $this->assertSame(['data_inicial', 'data_final', 'mes'], ReportsController::SUBNAV_KEPT_FILTERS);
+        $this->assertSame(['data_inicial', 'data_final', 'mes', 'periodo'], ReportsController::SUBNAV_KEPT_FILTERS);
     }
 }
