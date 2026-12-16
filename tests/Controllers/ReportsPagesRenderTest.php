@@ -18,7 +18,7 @@ use WHMCS\Database\Capsule;
  */
 final class ReportsPagesRenderTest extends TestCase
 {
-    private const PAGES_DONE = ['notas', 'falhas', 'fatura_nfse'];
+    private const PAGES_DONE = ['notas', 'falhas', 'fatura_nfse', 'historico'];
 
     protected function setUp(): void
     {
@@ -213,6 +213,28 @@ final class ReportsPagesRenderTest extends TestCase
         $this->assertStringContainsString('<input type="hidden" name="periodo" value="todas" />', $todas);
         // As duas abas levam o mesmo período.
         $this->assertStringContainsString('href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=auditoria&amp;periodo=todas"', $todas);
+    }
+
+    public function testHistoricoTemAbasPorTipoNoMesEscolhido(): void
+    {
+        Capsule::$rows['mod_opennfse_notas_history as h'] = [
+            (object) ['total_docs' => 9, 'total_emissoes' => 7, 'total_cancelamentos' => 2, 'total_snapshots' => 0],
+        ];
+        $html = self::render('historico_fiscal', ['mes' => '2026-10', 'tipo_registro' => 'CANCELAMENTO', 'invoiceid' => '55', 'page' => '2']);
+
+        preg_match('/<nav class="nfse-card nfse-reltabs".*?<\/nav>/s', $html, $m);
+        $queries = array_map([ReportsPageTest::class, 'queryOf'], ReportsPageTest::hrefs($m[0]));
+        $this->assertSame(['', 'EMISSAO', 'CANCELAMENTO', 'SNAPSHOT'], array_map(static fn (array $q): string => $q['tipo_registro'] ?? '', $queries));
+        foreach ($queries as $q) {
+            $this->assertSame('2026-10', $q['mes']);
+            $this->assertSame('55', $q['invoiceid']);
+            $this->assertArrayNotHasKey('page', $q);
+        }
+        $this->assertMatchesRegularExpression('/tipo_registro=CANCELAMENTO[^"]*" aria-current="page"/', $m[0]);
+        $this->assertStringContainsString('Mês de referência · Outubro/2026', $html);
+        $this->assertStringContainsString('Consulta: este relatório não tem exportação', $html);
+        $this->assertStringContainsString('<span class="nfse-reltabs__label">Cancelamentos</span><span class="nfse-badge nfse-badge--cancelada">2</span>', $html);
+        $this->assertStringContainsString('<span class="nfse-reltabs__label">Todos</span><span class="nfse-badge nfse-badge--neutro">9</span>', $html);
     }
 
     public function testFalhaTipo(): void

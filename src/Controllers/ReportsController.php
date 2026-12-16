@@ -205,7 +205,7 @@ final class ReportsController
     ];
 
     /** Abas que ainda usam o cabeçalho antigo (as demais desenham o cabeçalho de ReportsPage). */
-    private const LEGACY_HEADER_TABS = ['historico_fiscal', 'auditoria_api_dps', 'xml_auditoria', 'logs'];
+    private const LEGACY_HEADER_TABS = ['auditoria_api_dps', 'xml_auditoria', 'logs'];
 
     /** Aba pedida na URL; ausente ou desconhecida abre o resumo. */
     public static function resolveTab(mixed $tab): string
@@ -1139,6 +1139,7 @@ final class ReportsController
 
         $this->ensureFiscalHistoryReady();
 
+        $today = date('Y-m-d');
         $requestedMonth = trim((string) ($_REQUEST['mes'] ?? ''));
         $tipoRegistro = strtoupper(trim((string) ($_REQUEST['tipo_registro'] ?? '')));
         $invoiceFilter = trim((string) ($_REQUEST['invoiceid'] ?? ''));
@@ -1158,6 +1159,8 @@ final class ReportsController
 
         $repo = new FiscalHistoryRepository();
         $summary = $repo->summaryHistory($filters);
+        // As abas por tipo contam o mês todo (com a fatura filtrada): a mesma consulta, sem o tipo.
+        $allTypes = $tipoRegistro === '' ? $summary : $repo->summaryHistory(['tipo_registro' => ''] + $filters);
         $perPage = 1000;
         $totalDocs = (int) ($summary['total_docs'] ?? 0);
         $totalPages = max(1, (int) ceil($totalDocs / $perPage));
@@ -1168,28 +1171,49 @@ final class ReportsController
         $offset = ($page - 1) * $perPage;
         $rows = $repo->listHistory($filters, $perPage, $offset);
 
-        $typeOptions = [
-            '' => 'Todos os registros',
-            'EMISSAO' => 'Emissão',
-            'CANCELAMENTO' => 'Cancelamento',
-            'SNAPSHOT' => 'Snapshot legado',
+        echo ReportsPage::header('historico', ReportsPage::monthPicker('historico_fiscal', $selectedMonth, ['tipo_registro' => $tipoRegistro, 'invoiceid' => $invoiceFilter], $today));
+
+        $types = [
+            '' => ['Todos', 'Todos os tipos', 'total_docs', 'neutro'],
+            'EMISSAO' => ['Emissões', 'Tipo EMISSAO', 'total_emissoes', 'ok'],
+            'CANCELAMENTO' => ['Cancelamentos', 'Tipo CANCELAMENTO', 'total_cancelamentos', 'cancelada'],
+            'SNAPSHOT' => ['Snapshots legado', 'Tipo SNAPSHOT', 'total_snapshots', 'neutro'],
         ];
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'historico_fiscal']],
-            Ui::field('Mês de referência', Ui::input('mes', $selectedMonth, 'month'))
-            . Ui::field('Tipo', Ui::select('tipo_registro', $typeOptions, $tipoRegistro, [], 'nfse-input--w-md'))
-            . Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'ID da fatura'], 'nfse-input--w-sm')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=historico_fiscal']),
+        $items = [];
+        foreach ($types as $key => [$label, $desc, $field, $tone]) {
+            $n = (int) ($allTypes[$field] ?? 0);
+            $items[] = [
+                'label' => $label,
+                'desc' => $desc,
+                'href' => ReportsPage::url('historico_fiscal', ['mes' => $selectedMonth], ['tipo_registro' => $key, 'invoiceid' => $invoiceFilter]),
+                'current' => $key === $tipoRegistro || ($key === '' && !isset($types[$tipoRegistro])),
+                'count' => ReportsPage::count($n),
+                'tone' => $n > 0 ? $tone : 'neutro',
+            ];
+        }
+        echo ReportsPage::tabs($items, 'Tipos de registro');
+
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'historico_fiscal', 'mes' => $selectedMonth, 'tipo_registro' => $tipoRegistro],
+            Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'Nº da fatura'], 'nfse-input--w-md')),
+            ReportsPage::url('historico_fiscal', ['mes' => $selectedMonth], ['tipo_registro' => $tipoRegistro]),
             'Filtros do histórico fiscal'
         );
 
-        echo Ui::kpis([
-            ['label' => 'Documentos no período', 'value' => (int) ($summary['total_docs'] ?? 0)],
-            ['label' => 'Emissões', 'value' => (int) ($summary['total_emissoes'] ?? 0)],
-            ['label' => 'Cancelamentos', 'value' => (int) ($summary['total_cancelamentos'] ?? 0)],
-            ['label' => 'Snapshots legado', 'value' => (int) ($summary['total_snapshots'] ?? 0)],
-        ]);
+        $nCancel = (int) ($allTypes['total_cancelamentos'] ?? 0);
+        echo ReportsPage::kpis([['items' => [
+            ['label' => 'Documentos no período', 'value' => (int) ($allTypes['total_docs'] ?? 0)],
+            ['label' => 'Emissões', 'value' => (int) ($allTypes['total_emissoes'] ?? 0)],
+            ['label' => 'Cancelamentos', 'value' => $nCancel, 'tone' => $nCancel > 0 ? 'canceled' : ''],
+            ['label' => 'Snapshots legado', 'value' => (int) ($allTypes['total_snapshots'] ?? 0), 'sub' => 'registros de antes do histórico'],
+        ]]]);
 
+        echo ReportsPage::fold(
+            'Como o histórico é montado',
+            'Ao abrir, o histórico é atualizado e completado com registros antigos (origem backfill). Até 1000 registros por página.'
+        );
+
+        $tipoTones = ['EMISSAO' => 'emitida', 'CANCELAMENTO' => 'cancelada'];
         $rowsHtml = '';
         foreach ($rows as $row) {
             $invoiceId = (int) ($row['invoiceid'] ?? 0);
@@ -1202,16 +1226,17 @@ final class ReportsController
                 $xmlBadges[] = 'CAN';
             }
             $statusFiscal = (string) ($row['status_fiscal'] ?? '');
+            $tipo = (string) ($row['tipo_registro'] ?? '');
+            $origem = trim((string) ($row['origem'] ?? ''));
 
             $rowsHtml .= '<tr>'
                 . '<td class="nfse-nowrap">' . Ui::h($this->formatDate($eventDate, 'd/m/Y H:i')) . '</td>'
-                . '<td>' . ReportView::orDash((string) ($row['tipo_registro'] ?? '')) . '</td>'
-                . '<td>' . ($statusFiscal !== '' ? Ui::statusBadge($statusFiscal) : ReportView::orDash('')) . '</td>'
+                . '<td><div class="nfse-cell-stack">' . ($tipo !== '' ? Ui::badge($tipo, $tipoTones[strtoupper($tipo)] ?? 'neutro') : ReportView::orDash(''))
+                . ($statusFiscal !== '' ? '<span class="nfse-cell-meta">' . Ui::h(Ui::statusLabel($statusFiscal)) . '</span>' : '') . '</div></td>'
                 . '<td class="nfse-num">' . ReportView::orDash((string) ($row['numero_nf'] ?? '')) . '</td>'
-                . '<td class="nfse-break">' . Ui::h($this->resolveClientName($row)) . '</td>'
-                . '<td>' . ReportView::invoiceLink($invoiceId) . '</td>'
+                . '<td>' . ReportsPage::invoiceAndClient($invoiceId, $this->resolveClientName($row)) . '</td>'
                 . '<td class="nfse-num nfse-nowrap">' . Ui::h($this->formatMoney((float) ($row['invoice_total'] ?? 0), (string) ($row['currency_prefix'] ?? 'R$ '), (string) ($row['currency_suffix'] ?? ''))) . '</td>'
-                . '<td>' . ReportView::orDash((string) ($row['origem'] ?? '')) . '</td>'
+                . '<td>' . ($origem !== '' ? '<span class="nfse-mono">' . Ui::h($origem) . '</span>' : ReportView::orDash('')) . '</td>'
                 . '<td class="nfse-nowrap">' . ReportView::orDash(implode(' / ', $xmlBadges)) . '</td>'
                 . '</tr>';
         }
@@ -1226,14 +1251,20 @@ final class ReportsController
         ];
         $firstItem = $totalDocs > 0 ? ($offset + 1) : 0;
         $lastItem = min($offset + count($rows), $totalDocs);
-        echo ReportView::tableCard(
-            ['Data', 'Tipo', 'Status', ['NFS-e', 'nfse-num'], 'Cliente', 'Fatura', ['Valor', 'nfse-num'], 'Origem', 'XMLs'],
+        echo ReportsPage::tableCard(
+            'Documentos e eventos',
+            ReportsPage::count($totalDocs),
+            '',
+            '<span class="nfse-reltable__note">Consulta: este relatório não tem exportação</span>',
+            ['Data', 'Documento', ['NFS-e', 'nfse-num'], 'Fatura e cliente', ['Valor', 'nfse-num'], 'Origem', 'XMLs'],
             $rowsHtml,
-            'Nenhum registro fiscal encontrado para os critérios selecionados.',
-            '',
-            '',
-            $this->pagedFooter($firstItem, $lastItem, $totalDocs, 'registros', $baseParams, $page, $totalPages),
-            'nfse-rel-secao'
+            ['Nenhum registro fiscal encontrado para os critérios selecionados.'],
+            ReportsPage::footer(
+                Ui::rangeText($firstItem, $lastItem, $totalDocs, 'registros') . ' (1000 por página)',
+                '',
+                Ui::pager($baseParams, $page, $totalPages)
+            ),
+            'nfse-rel-historico'
         );
     }
 
