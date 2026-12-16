@@ -91,9 +91,9 @@ final class ReportsSummaryRepository implements ReportsSummarySource
         return (new ReportRepository())->competenciaZipSummary($start, $end);
     }
 
-    public function emitidasPorDia(string $start, string $end): array
+    public function notasPorDia(string $start, string $end): array
     {
-        return (new ReportRepository())->emitidasPorDia($start, $end);
+        return (new ReportRepository())->notasPorDiaEStatus($start, $end);
     }
 
     public function ultimaAuditoriaDps(): ?array

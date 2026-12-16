@@ -329,6 +329,40 @@ final class ReportRepository
         ];
     }
 
+    /**
+     * Notas por dia e situação com a base do summaryNotas (joins de fatura e cliente, status EMITIDA e
+     * CANCELADA, data de referência da nota), numa consulta agregada: a soma bate com o total do summaryNotas
+     * do mesmo intervalo. A Dashboard continua com emitidasPorDia.
+     *
+     * @return array<string, array{validas: int, canceladas: int}>
+     */
+    public function notasPorDiaEStatus(string $start, string $end): array
+    {
+        $ref = $this->notaReferenceDateExpression('n');
+        $sql = 'SELECT DATE(' . $ref . ') AS dia, n.status AS situacao, COUNT(*) AS total'
+            . ' FROM mod_opennfse_notas n'
+            . ' JOIN tblinvoices i ON i.id = n.invoiceid'
+            . ' JOIN tblclients c ON c.id = n.userid'
+            . " WHERE n.status IN ('EMITIDA', 'CANCELADA')"
+            . ' AND ' . $ref . ' >= ? AND ' . $ref . ' <= ?'
+            . ' GROUP BY DATE(' . $ref . '), n.status';
+
+        $out = [];
+        foreach (Capsule::connection()->select($sql, [$start . ' 00:00:00', $end . ' 23:59:59']) as $row) {
+            $row = (array) $row;
+            $dia = substr((string) ($row['dia'] ?? ''), 0, 10);
+            if ($dia === '') {
+                continue;
+            }
+            $out[$dia] ??= ['validas' => 0, 'canceladas' => 0];
+            $key = ($row['situacao'] ?? '') === 'CANCELADA' ? 'canceladas' : 'validas';
+            $out[$dia][$key] += (int) ($row['total'] ?? 0);
+        }
+        ksort($out);
+
+        return $out;
+    }
+
     public function summaryNotas(array $filters): array
     {
         $q = Capsule::table('mod_opennfse_notas as n')

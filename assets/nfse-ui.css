@@ -947,3 +947,17 @@
   .nfse-fech__kpis { order: 0; grid-template-columns: minmax(0, 1fr); }
   .nfse-fech__foot { padding: var(--space-3) var(--space-4); }
 }
+
+/* Resumo: barras do card Notas do período com válidas e canceladas */
+.nfse-resumo__barshead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); }
+.nfse-resumo__legend { display: flex; gap: var(--space-3); font-size: 11px; line-height: 16px; color: var(--muted); }
+.nfse-resumo__key { display: inline-flex; align-items: center; gap: 4px; }
+.nfse-resumo__key::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+.nfse-resumo__key--canceled::before { background: var(--series-canceled); }
+.nfse-ui .nfse-resumo__bar { grid-template-columns: 80px minmax(0, 1fr) auto; }
+.nfse-ui .nfse-resumo__track { display: flex; }
+.nfse-resumo__fill--canceled { background: var(--series-canceled); }
+.nfse-resumo__fill + .nfse-resumo__fill--canceled { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.nfse-resumo__track .nfse-resumo__fill:first-child:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.nfse-resumo__barvalue { min-width: 40px; white-space: nowrap; }
+.nfse-resumo__barsplit { font-weight: 400; color: var(--muted); }

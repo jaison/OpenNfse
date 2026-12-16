@@ -267,7 +267,7 @@ final class ReportsSummaryService
             'emitidas' => (int) $notas['emitidas'],
             'canceladas' => (int) $notas['canceladas'],
             'valor_emitidas' => (float) $notas['valor_emitidas'],
-            'bars' => $total > 0 ? self::bars($start, $end, $this->source->emitidasPorDia($start, $end)) : [],
+            'bars' => $total > 0 ? self::bars($start, $end, $this->source->notasPorDia($start, $end)) : [],
             'bars_by_month' => self::days($start, $end) > self::WEEKLY_MAX_DAYS,
         ];
     }
@@ -336,8 +336,8 @@ final class ReportsSummaryService
      * Barras do card Notas do período: semanas de 7 dias a partir do início ("01 a 07/12", "15 e 16/12")
      * ou, em período longo, meses ("nov/2026").
      *
-     * @param array<string, int> $perDay
-     * @return array<int, array{label: string, value: int}>
+     * @param array<string, array{validas: int, canceladas: int}> $perDay
+     * @return array<int, array{label: string, value: int, validas: int, canceladas: int}>
      */
     public static function bars(string $start, string $end, array $perDay): array
     {
@@ -354,15 +354,19 @@ final class ReportsSummaryService
             if ($bucketEnd > $last) {
                 $bucketEnd = $last;
             }
-            $value = 0;
+            $validas = 0;
+            $canceladas = 0;
             for ($d = $cursor; $d <= $bucketEnd; $d = $d->modify('+1 day')) {
-                $value += (int) ($perDay[$d->format('Y-m-d')] ?? 0);
+                $validas += (int) ($perDay[$d->format('Y-m-d')]['validas'] ?? 0);
+                $canceladas += (int) ($perDay[$d->format('Y-m-d')]['canceladas'] ?? 0);
             }
             $bars[] = [
                 'label' => $byMonth
                     ? mb_strtolower(mb_substr(DashboardPeriod::monthName((int) $cursor->format('n')), 0, 3, 'UTF-8'), 'UTF-8') . '/' . $cursor->format('Y')
                     : self::weekLabel($cursor, $bucketEnd),
-                'value' => $value,
+                'value' => $validas + $canceladas,
+                'validas' => $validas,
+                'canceladas' => $canceladas,
             ];
             $cursor = $bucketEnd->modify('+1 day');
         }

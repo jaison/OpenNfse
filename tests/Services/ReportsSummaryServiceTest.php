@@ -84,23 +84,34 @@ final class ReportsSummaryServiceTest extends TestCase
 
     public function testBarrasPorSemana(): void
     {
-        $bars = ReportsSummaryService::bars('2026-12-01', '2026-12-16', ['2026-12-01' => 10, '2026-12-07' => 48, '2026-12-08' => 52, '2026-12-16' => 18, '2026-11-30' => 99]);
+        $dia = static fn (int $validas, int $canceladas = 0): array => ['validas' => $validas, 'canceladas' => $canceladas];
+        $bars = ReportsSummaryService::bars('2026-12-01', '2026-12-16', [
+            '2026-12-01' => $dia(10),
+            '2026-12-07' => $dia(40, 8),
+            '2026-12-08' => $dia(52),
+            '2026-12-16' => $dia(15, 3),
+            '2026-11-30' => $dia(99, 9),
+        ]);
 
         $this->assertSame([
-            ['label' => '01 a 07/12', 'value' => 58],
-            ['label' => '08 a 14/12', 'value' => 52],
-            ['label' => '15 e 16/12', 'value' => 18],
+            ['label' => '01 a 07/12', 'value' => 58, 'validas' => 50, 'canceladas' => 8],
+            ['label' => '08 a 14/12', 'value' => 52, 'validas' => 52, 'canceladas' => 0],
+            ['label' => '15 e 16/12', 'value' => 18, 'validas' => 15, 'canceladas' => 3],
         ], $bars);
-        $this->assertSame([['label' => '29/11 a 05/12', 'value' => 0]], ReportsSummaryService::bars('2026-11-29', '2026-12-05', []));
-        $this->assertSame([['label' => '05/12', 'value' => 0]], ReportsSummaryService::bars('2026-12-05', '2026-12-05', []));
+        $this->assertSame([['label' => '29/11 a 05/12', 'value' => 0, 'validas' => 0, 'canceladas' => 0]], ReportsSummaryService::bars('2026-11-29', '2026-12-05', []));
+        $this->assertSame([['label' => '05/12', 'value' => 0, 'validas' => 0, 'canceladas' => 0]], ReportsSummaryService::bars('2026-12-05', '2026-12-05', []));
     }
 
     public function testBarrasPorMesEmPeriodoLongo(): void
     {
-        $bars = ReportsSummaryService::bars('2026-09-15', '2026-12-16', ['2026-10-01' => 3, '2026-12-10' => 2]);
+        $bars = ReportsSummaryService::bars('2026-09-15', '2026-12-16', [
+            '2026-10-01' => ['validas' => 3, 'canceladas' => 1],
+            '2026-12-10' => ['validas' => 2, 'canceladas' => 0],
+        ]);
 
         $this->assertSame(['set/2026', 'out/2026', 'nov/2026', 'dez/2026'], array_column($bars, 'label'));
-        $this->assertSame([0, 3, 0, 2], array_column($bars, 'value'));
+        $this->assertSame([0, 4, 0, 2], array_column($bars, 'value'));
+        $this->assertSame([0, 1, 0, 0], array_column($bars, 'canceladas'));
     }
 
     // Cards

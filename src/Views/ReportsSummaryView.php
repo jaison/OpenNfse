@@ -224,14 +224,25 @@ final class ReportsSummaryView
             foreach ($bars as $bar) {
                 $max = max($max, (int) $bar['value']);
             }
-            $preview .= '<div class="nfse-resumo__label">' . ($card['bars_by_month'] ? 'Notas emitidas por mês (sem as canceladas)' : 'Notas emitidas por semana (sem as canceladas)') . '</div>';
+            $preview .= '<div class="nfse-resumo__barshead"><span class="nfse-resumo__label">' . ($card['bars_by_month'] ? 'Notas por mês' : 'Notas por semana') . '</span>'
+                . '<span class="nfse-resumo__legend"><span class="nfse-resumo__key">Válidas</span><span class="nfse-resumo__key nfse-resumo__key--canceled">Canceladas</span></span></div>';
             $preview .= '<ul class="nfse-resumo__bars">';
             foreach ($bars as $bar) {
-                $value = (int) $bar['value'];
-                $width = $max > 0 ? (int) round($value / $max * 100) : 0;
-                $preview .= '<li class="nfse-resumo__bar"><span class="nfse-resumo__barlabel">' . Ui::h((string) $bar['label']) . '</span>'
-                    . '<span class="nfse-resumo__track" aria-hidden="true"><span class="nfse-resumo__fill" style="width:' . $width . '%"></span></span>'
-                    . '<span class="nfse-resumo__barvalue nfse-num">' . self::int($value) . '</span></li>';
+                $validas = (int) $bar['validas'];
+                $canceladasBar = (int) $bar['canceladas'];
+                $fill = '';
+                if ($max > 0 && $validas > 0) {
+                    $fill .= '<span class="nfse-resumo__fill" style="width:' . round($validas / $max * 100, 1) . '%"></span>';
+                }
+                if ($max > 0 && $canceladasBar > 0) {
+                    $fill .= '<span class="nfse-resumo__fill nfse-resumo__fill--canceled" style="width:' . round($canceladasBar / $max * 100, 1) . '%"></span>';
+                }
+                $title = self::int($validas) . ($validas === 1 ? ' válida' : ' válidas') . ' e ' . self::int($canceladasBar) . ($canceladasBar === 1 ? ' cancelada' : ' canceladas');
+                $preview .= '<li class="nfse-resumo__bar" title="' . Ui::h($title) . '"><span class="nfse-resumo__barlabel">' . Ui::h((string) $bar['label']) . '</span>'
+                    . '<span class="nfse-resumo__track" aria-hidden="true">' . $fill . '</span>'
+                    . '<span class="nfse-resumo__barvalue nfse-num">' . self::int((int) $bar['value'])
+                    . ($canceladasBar > 0 ? ' <span class="nfse-resumo__barsplit">(' . self::int($validas) . ' + ' . self::int($canceladasBar) . ')</span>' : '')
+                    . '</span></li>';
             }
             $preview .= '</ul>';
         } else {

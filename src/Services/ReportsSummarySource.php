@@ -50,11 +50,12 @@ interface ReportsSummarySource
     public function competenciaZip(string $start, string $end): array;
 
     /**
-     * Notas emitidas por dia (Y-m-d => quantidade), as mesmas do gráfico da Dashboard.
+     * Notas do período por dia, válidas (EMITIDA) e canceladas (CANCELADA), com a mesma base e o mesmo
+     * critério de data do número do card (summaryNotas): ReportRepository::notasPorDiaEStatus.
      *
-     * @return array<string, int>
+     * @return array<string, array{validas: int, canceladas: int}>
      */
-    public function emitidasPorDia(string $start, string $end): array;
+    public function notasPorDia(string $start, string $end): array;
 
     /**
      * Última execução gravada da auditoria DPS × API (qualquer mês), ou null.

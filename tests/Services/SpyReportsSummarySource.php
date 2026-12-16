@@ -25,7 +25,7 @@ final class SpyReportsSummarySource implements ReportsSummarySource
     public array $notas = ['emitidas' => 0, 'canceladas' => 0, 'valor_emitidas' => 0.0];
     /** @var array{total: int, canceladas: int, estrangeiras: int, valor_emitidas: float, valor_canceladas: float} */
     public array $competencia = ['total' => 0, 'canceladas' => 0, 'estrangeiras' => 0, 'valor_emitidas' => 0.0, 'valor_canceladas' => 0.0];
-    /** @var array<string, int> */
+    /** @var array<string, int|array{validas: int, canceladas: int}> número sozinho = só válidas */
     public array $porDia = [];
     /** @var array<string, mixed>|null */
     public ?array $ultimaDps = null;
@@ -70,10 +70,14 @@ final class SpyReportsSummarySource implements ReportsSummarySource
         return $this->competencia;
     }
 
-    public function emitidasPorDia(string $start, string $end): array
+    public function notasPorDia(string $start, string $end): array
     {
-        $this->calls[] = 'emitidasPorDia ' . $start . ' ' . $end;
-        return $this->porDia;
+        $this->calls[] = 'notasPorDia ' . $start . ' ' . $end;
+        $out = [];
+        foreach ($this->porDia as $dia => $value) {
+            $out[$dia] = is_array($value) ? $value : ['validas' => $value, 'canceladas' => 0];
+        }
+        return $out;
     }
 
     public function ultimaAuditoriaDps(): ?array
