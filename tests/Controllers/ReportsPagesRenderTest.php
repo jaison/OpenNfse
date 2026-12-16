@@ -18,7 +18,7 @@ use WHMCS\Database\Capsule;
  */
 final class ReportsPagesRenderTest extends TestCase
 {
-    private const PAGES_DONE = ['notas', 'falhas', 'fatura_nfse', 'historico'];
+    private const PAGES_DONE = ['notas', 'falhas', 'fatura_nfse', 'historico', 'integridade'];
 
     protected function setUp(): void
     {
@@ -235,6 +235,43 @@ final class ReportsPagesRenderTest extends TestCase
         $this->assertStringContainsString('Consulta: este relatório não tem exportação', $html);
         $this->assertStringContainsString('<span class="nfse-reltabs__label">Cancelamentos</span><span class="nfse-badge nfse-badge--cancelada">2</span>', $html);
         $this->assertStringContainsString('<span class="nfse-reltabs__label">Todos</span><span class="nfse-badge nfse-badge--neutro">9</span>', $html);
+    }
+
+    public function testPastaDeXmlsNaoLeODiscoNaAbaDps(): void
+    {
+        ReportsController::$xmlAuditDiskReads = 0;
+        $dps = self::render('auditoria_api_dps', ['mes' => '2026-11']);
+
+        $this->assertSame(0, ReportsController::$xmlAuditDiskReads, 'a aba DPS não pode ler a pasta de XMLs');
+        $this->assertStringContainsString('<span class="nfse-reltabs__label">Pasta de XMLs</span><span class="nfse-badge nfse-badge--neutro">Manual</span>', $dps);
+
+        $xml = self::render('xml_auditoria', ['mes' => '2026-11']);
+        $this->assertSame(1, ReportsController::$xmlAuditDiskReads);
+        $this->assertStringContainsString('<span class="nfse-reltabs__label">Pasta de XMLs</span><span class="nfse-badge nfse-badge--ok">OK</span>', $xml);
+        $this->assertStringContainsString('<span class="nfse-reltabs__label">DPS × API</span><span class="nfse-badge nfse-badge--neutro">Sem execução</span>', $xml);
+    }
+
+    public function testAuditoriaDpsSoComecaComAcaoExplicita(): void
+    {
+        Capsule::$rows['mod_opennfse_dps_audit_runs'] = [(object) [
+            'id' => 14, 'audit_month' => '2026-11', 'status' => 'done', 'finished_at' => '2026-12-02 10:00:00',
+            'total_items' => 132, 'processed_items' => 132, 'ok_count' => 132, 'gap_count' => 0,
+        ]];
+        $html = self::render('auditoria_api_dps', ['mes' => '2026-11']);
+
+        $this->assertStringContainsString('<span class="nfse-reltabs__label">DPS × API</span><span class="nfse-badge nfse-badge--ok">OK</span>', $html);
+        $this->assertStringContainsString('Execução #14 em 02/12 · 132 de 132 DPS conferidas', $html);
+        $this->assertStringContainsString('<input type="hidden" name="run_id" value="14" />', $html);
+        // Início só pelo botão (form GET com start_auditoria=1); nenhum link leva start_auditoria.
+        $this->assertSame(1, substr_count($html, '<input type="hidden" name="start_auditoria" value="1" />'));
+        $this->assertStringContainsString('>Iniciar auditoria assíncrona</button>', $html);
+        foreach (ReportsPageTest::hrefs($html) as $href) {
+            $this->assertStringNotContainsString('start_auditoria', $href);
+        }
+        // Sem execução pendente, a página não continua lotes sozinha.
+        $this->assertStringNotContainsString('dps_audit_action', $html);
+        $this->assertStringContainsString('id="dps-audit-progress-bar"', $html);
+        $this->assertStringContainsString('<div class="nfse-relpage__eyebrow">DPS × API · execução #14 (02/12)</div>', $html);
     }
 
     public function testFalhaTipo(): void

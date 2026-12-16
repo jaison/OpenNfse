@@ -205,7 +205,7 @@ final class ReportsController
     ];
 
     /** Abas que ainda usam o cabeçalho antigo (as demais desenham o cabeçalho de ReportsPage). */
-    private const LEGACY_HEADER_TABS = ['auditoria_api_dps', 'xml_auditoria', 'logs'];
+    private const LEGACY_HEADER_TABS = ['logs'];
 
     /** Aba pedida na URL; ausente ou desconhecida abre o resumo. */
     public static function resolveTab(mixed $tab): string
@@ -888,50 +888,58 @@ final class ReportsController
             $this->redirectRelatorios('xml_auditoria');
         }
 
+        $today = date('Y-m-d');
         $requestedMonth = trim((string) ($_REQUEST['mes'] ?? ''));
         $defaultMonth = $this->getXmlAuditDefaultMonth();
         [$selectedMonth] = $this->resolveAuditoriaMonthRange($requestedMonth !== '' ? $requestedMonth : $defaultMonth);
 
+        // Esta aba lê a pasta do mês no disco ao abrir (como antes).
         $audit = $this->buildXmlAuditData($selectedMonth);
         $periodLabel = $this->formatAuditoriaMonthLabel($selectedMonth);
-        $issueCount = (int) ($audit['orphan_count'] ?? 0)
-            + (int) ($audit['missing_reference_count'] ?? 0)
-            + (int) ($audit['unexpected_status_count'] ?? 0)
-            + (int) ($audit['duplicate_reference_count'] ?? 0);
+        $orphanCount = (int) ($audit['orphan_count'] ?? 0);
+        $missingCount = (int) ($audit['missing_reference_count'] ?? 0);
+        $unexpectedCount = (int) ($audit['unexpected_status_count'] ?? 0);
+        $duplicateCount = (int) ($audit['duplicate_reference_count'] ?? 0);
+        $issueCount = $orphanCount + $missingCount + $unexpectedCount + $duplicateCount;
         $flashMessage = trim((string) ($_GET['msg'] ?? ''));
+
+        echo ReportsPage::header('integridade', ReportsPage::monthPicker('xml_auditoria', $selectedMonth, [], $today));
 
         if ($flashMessage === 'orphan_cancel_done') {
             echo Ui::callout('ok', 'NFS-e órfã cancelada', 'O evento foi registrado no histórico fiscal.');
         }
 
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'xml_auditoria']],
-            Ui::field('Mês de referência', Ui::input('mes', $selectedMonth, 'month')),
-            Ui::button('Auditar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=xml_auditoria']),
-            'Filtro da auditoria XML'
-        );
+        $run = null;
+        try {
+            // Selo da aba DPS × API: a última execução gravada do mês (um SELECT), sem chamar a API.
+            $run = (new DpsApiAuditRepository())->findLatestRunByMonth($selectedMonth);
+        } catch (\Throwable $e) {
+            $run = null;
+        }
+        echo $this->integridadeTabs('xml_auditoria', $run, ['issues' => $issueCount, 'files' => (int) ($audit['physical_count'] ?? 0), 'orphans' => $orphanCount]);
 
-        echo ReportView::infoCard(
-            'Escopo da auditoria',
-            [
-                ['Pasta', (string) ($audit['relative_dir'] ?? '-')],
-                ['Mês', $periodLabel],
-                ['Ambiente', (string) ($audit['environment_label'] ?? '-')],
-                ['Série', (string) ($audit['serie_label'] ?? '-')],
-            ],
-            'Compara a pasta com o campo <code>xml_path</code> atual da base. Arquivos <code>cancelamento_nfse_*</code> são contabilizados separadamente e não entram como órfãos técnicos.'
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'xml_auditoria', 'mes' => $selectedMonth],
+            '',
+            ReportsPage::url('xml_auditoria', ['mes' => $selectedMonth]),
+            'Filtro da auditoria XML',
+            '',
+            '',
+            false,
+            'A pasta de XMLs do mês é lida de novo a cada abertura desta aba.',
+            'Auditar'
         );
 
         $warnCount = static fn (int $n): string => $n > 0 ? 'warn' : '';
-        echo Ui::kpis([
+        echo ReportsPage::kpis([['title' => 'Pasta de XMLs · lida agora', 'items' => [
             ['label' => 'Arquivos no disco', 'value' => (int) ($audit['physical_count'] ?? 0)],
             ['label' => 'Cancelamentos no disco', 'value' => (int) ($audit['cancelamento_file_count'] ?? 0)],
             ['label' => 'XMLs referenciados', 'value' => (int) ($audit['db_reference_count'] ?? 0)],
-            ['label' => 'Órfãos no disco', 'value' => (int) ($audit['orphan_count'] ?? 0), 'tone' => $warnCount((int) ($audit['orphan_count'] ?? 0))],
-            ['label' => 'Referências quebradas', 'value' => (int) ($audit['missing_reference_count'] ?? 0), 'tone' => (int) ($audit['missing_reference_count'] ?? 0) > 0 ? 'danger' : ''],
-            ['label' => 'Status inconsistente', 'value' => (int) ($audit['unexpected_status_count'] ?? 0), 'tone' => $warnCount((int) ($audit['unexpected_status_count'] ?? 0))],
-            ['label' => 'Referências duplicadas', 'value' => (int) ($audit['duplicate_reference_count'] ?? 0), 'tone' => $warnCount((int) ($audit['duplicate_reference_count'] ?? 0))],
-        ]);
+            ['label' => 'Órfãos no disco', 'value' => $orphanCount, 'tone' => $warnCount($orphanCount)],
+            ['label' => 'Referências quebradas', 'value' => $missingCount, 'tone' => $missingCount > 0 ? 'danger' : ''],
+            ['label' => 'Status inconsistente', 'value' => $unexpectedCount, 'tone' => $warnCount($unexpectedCount)],
+            ['label' => 'Referências duplicadas', 'value' => $duplicateCount, 'tone' => $warnCount($duplicateCount)],
+        ]]]);
 
         $statusSummary = $this->buildXmlAuditStatusSummary((array) ($audit['status_counts'] ?? []));
         $statusText = $statusSummary !== '' ? 'Status atuais das notas que apontam para esta pasta: ' . $statusSummary . '.' : '';
@@ -941,7 +949,25 @@ final class ReportsController
             echo Ui::callout('ok', 'Nenhuma divergência técnica entre a pasta mensal e o xml_path atual das notas', $statusText);
         }
 
-        $noteColumns = ['Data', 'Fatura', 'Cliente', 'Status', ['NFS-e', 'nfse-num'], 'xml_path'];
+        echo ReportsPage::folds(
+            ReportsPage::fold(
+                'Escopo da auditoria',
+                'Pasta ' . (string) ($audit['relative_dir'] ?? '-') . ' · ' . $periodLabel,
+                ReportView::keyValues([
+                    ['Pasta', (string) ($audit['relative_dir'] ?? '-')],
+                    ['Mês', $periodLabel],
+                    ['Ambiente', (string) ($audit['environment_label'] ?? '-')],
+                    ['Série', (string) ($audit['serie_label'] ?? '-')],
+                ])
+            ),
+            ReportsPage::fold(
+                'Como a pasta é comparada',
+                'Pasta × xml_path atual de cada nota; arquivos cancelamento_nfse_* contam à parte e não viram órfãos.',
+                '<p class="nfse-rel-note">Compara a pasta com o campo <code>xml_path</code> atual da base. Arquivos <code>cancelamento_nfse_*</code> são contabilizados separadamente e não entram como órfãos técnicos.</p>'
+            )
+        );
+
+        $noteColumns = ['Data', 'Fatura e cliente', 'Status', ['NFS-e', 'nfse-num'], 'xml_path'];
         $noteRows = function (array $rows): string {
             $html = '';
             foreach ($rows as $row) {
@@ -949,8 +975,7 @@ final class ReportsController
                 $status = (string) ($row['status'] ?? '');
                 $html .= '<tr>'
                     . '<td class="nfse-nowrap">' . Ui::h($this->formatDate($dataRef, 'd/m/Y')) . '</td>'
-                    . '<td>' . ReportView::invoiceLink((int) ($row['invoiceid'] ?? 0)) . '</td>'
-                    . '<td class="nfse-break">' . Ui::h($this->resolveClientName($row)) . '</td>'
+                    . '<td>' . ReportsPage::invoiceAndClient((int) ($row['invoiceid'] ?? 0), $this->resolveClientName($row)) . '</td>'
                     . '<td>' . ($status !== '' ? Ui::statusBadge($status) : ReportView::orDash('')) . '</td>'
                     . '<td class="nfse-num">' . ReportView::orDash((string) ($row['numero_nf'] ?? '')) . '</td>'
                     . '<td class="nfse-break nfse-mono">' . ReportView::orDash((string) ($row['xml_path_normalized'] ?? $row['xml_path'] ?? '')) . '</td>'
@@ -959,12 +984,7 @@ final class ReportsController
 
             return $html;
         };
-
-        $unexpectedRows = (array) ($audit['unexpected_status_rows'] ?? []);
-        echo ReportView::tableCard($noteColumns, $noteRows($unexpectedRows), 'Nenhuma nota inconsistente encontrada.', 'Notas com XML salvo e status diferente de Emitida/Cancelada', count($unexpectedRows) . ' notas', '', 'nfse-xml-inconsistentes');
-
-        $missingRows = (array) ($audit['missing_reference_rows'] ?? []);
-        echo ReportView::tableCard($noteColumns, $noteRows($missingRows), 'Nenhuma referência quebrada encontrada.', 'Referências quebradas na base', count($missingRows) . ' notas', '', 'nfse-xml-quebradas');
+        $tone = static fn (int $n, string $t = 'warn'): string => $n > 0 ? $t : 'ok';
 
         $orphanFiles = (array) ($audit['orphan_files'] ?? []);
         $orphanHtml = '';
@@ -985,7 +1005,13 @@ final class ReportsController
                 . '<td>' . $action . '</td>'
                 . '</tr>';
         }
-        echo ReportView::tableCard(['Arquivo', 'Caminho', 'Modificado em', ['Tamanho', 'nfse-num'], 'Ação'], $orphanHtml, 'Nenhum arquivo órfão encontrado.', 'Arquivos órfãos no disco', count($orphanFiles) . ' arquivos', '', 'nfse-xml-orfaos');
+        echo ReportsPage::tableCard('Arquivos órfãos no disco', ReportsPage::count(count($orphanFiles)), $tone(count($orphanFiles)), '', ['Arquivo', 'Caminho', 'Modificado em', ['Tamanho', 'nfse-num'], 'Ação'], $orphanHtml, ['Nenhum arquivo órfão encontrado.', 'Cada arquivo órfão aparece aqui com o botão “Cancelar”.'], '', 'nfse-xml-orfaos');
+
+        $missingRows = (array) ($audit['missing_reference_rows'] ?? []);
+        echo ReportsPage::tableCard('Referências quebradas na base', ReportsPage::count(count($missingRows)), $tone(count($missingRows), 'danger'), '', $noteColumns, $noteRows($missingRows), ['Nenhuma referência quebrada encontrada.'], '', 'nfse-xml-quebradas');
+
+        $unexpectedRows = (array) ($audit['unexpected_status_rows'] ?? []);
+        echo ReportsPage::tableCard('Notas com XML salvo e status diferente de Emitida/Cancelada', ReportsPage::count(count($unexpectedRows)), $tone(count($unexpectedRows)), '', $noteColumns, $noteRows($unexpectedRows), ['Nenhuma nota inconsistente encontrada.'], '', 'nfse-xml-inconsistentes');
 
         $duplicateReferences = (array) ($audit['duplicate_references'] ?? []);
         $duplicateHtml = '';
@@ -1005,7 +1031,7 @@ final class ReportsController
                 . '<td class="nfse-break">' . (!empty($invoiceLinks) ? implode(', ', $invoiceLinks) : '<span class="nfse-muted">-</span>') . '</td>'
                 . '</tr>';
         }
-        echo ReportView::tableCard(['xml_path', ['Ocorrências', 'nfse-num'], 'Faturas'], $duplicateHtml, 'Nenhuma referência duplicada encontrada.', 'Referências duplicadas ao mesmo xml_path', count($duplicateReferences) . ' caminhos', '', 'nfse-xml-duplicadas');
+        echo ReportsPage::tableCard('Referências duplicadas ao mesmo xml_path', ReportsPage::count(count($duplicateReferences)), $tone(count($duplicateReferences)), '', ['xml_path', ['Ocorrências', 'nfse-num'], 'Faturas'], $duplicateHtml, ['Nenhuma referência duplicada encontrada.'], '', 'nfse-xml-duplicadas');
     }
 
     public function showCancelOrphanXmlForm(): void
@@ -1268,6 +1294,63 @@ final class ReportsController
         );
     }
 
+    /**
+     * Paginação de uma tabela com parâmetro próprio (page, dps_page ou gap_page): links com $params.
+     *
+     * @param array<string, string|int> $params
+     */
+    private function pagedPager(array $params, int $page, int $totalPages, string $pageParam = 'page'): string
+    {
+        if ($pageParam === 'page') {
+            return Ui::pager($params, $page, $totalPages);
+        }
+        $link = static fn (int $p): string => 'addonmodules.php?' . http_build_query($params + [$pageParam => $p], '', '&', PHP_QUERY_RFC3986);
+
+        return '<span class="nfse-pager">'
+            . ($page > 1 ? Ui::button('Anterior', ['sm'], ['href' => $link($page - 1)]) : '<span class="nfse-btn nfse-btn--sm" aria-disabled="true">Anterior</span>')
+            . '<span class="nfse-pager__current">Página ' . $page . ' de ' . max(1, $totalPages) . '</span>'
+            . ($page < $totalPages ? Ui::button('Próxima', ['sm'], ['href' => $link($page + 1)]) : '<span class="nfse-btn nfse-btn--sm" aria-disabled="true">Próxima</span>')
+            . '</span>';
+    }
+
+    /**
+     * Abas internas de Integridade. DPS × API: a execução do mês (já lida pela página ou um SELECT pelo
+     * mês). Pasta de XMLs: o resultado da leitura só quando a própria aba leu a pasta ($xml); na aba DPS
+     * fica "Manual", sem ler o disco (não há resultado gravado da pasta).
+     *
+     * @param array<string, mixed>|null $run
+     * @param array{issues: int, files: int, orphans: int}|null $xml
+     */
+    private function integridadeTabs(string $activeTab, ?array $run, ?array $xml): string
+    {
+        $state = [];
+        if ($run === null) {
+            $state['auditoria_api_dps'] = ['count' => 'Sem execução', 'tone' => 'neutro', 'desc' => 'Nenhuma execução neste mês'];
+        } else {
+            $info = ReportsSummaryService::runInfo($run);
+            $date = $info['date'] !== '' ? $this->formatDate($info['date'], 'd/m') : '';
+            $badge = $info['running'] ? ['Em andamento', 'neutro'] : ($info['issues'] > 0 ? ['Atenção', 'warn'] : ['OK', 'ok']);
+            $state['auditoria_api_dps'] = [
+                'count' => $badge[0],
+                'tone' => $badge[1],
+                'desc' => 'Execução #' . (int) ($run['id'] ?? 0) . ($date !== '' ? ' em ' . $date : '') . ' · '
+                    . number_format($info['processed'], 0, ',', '.') . ' de ' . number_format($info['total'], 0, ',', '.') . ' DPS conferidas',
+            ];
+        }
+        if ($xml === null) {
+            $state['xml_auditoria'] = ['count' => 'Manual', 'tone' => 'neutro', 'desc' => 'Lida só ao abrir esta aba'];
+        } else {
+            $state['xml_auditoria'] = [
+                'count' => $xml['issues'] > 0 ? number_format($xml['issues'], 0, ',', '.') . ($xml['issues'] === 1 ? ' divergência' : ' divergências') : 'OK',
+                'tone' => $xml['issues'] > 0 ? 'warn' : 'ok',
+                'desc' => number_format($xml['files'], 0, ',', '.') . ($xml['files'] === 1 ? ' arquivo lido agora' : ' arquivos lidos agora') . ' · '
+                    . ($xml['orphans'] > 0 ? number_format($xml['orphans'], 0, ',', '.') . ($xml['orphans'] === 1 ? ' órfão' : ' órfãos') : 'nenhum órfão'),
+            ];
+        }
+
+        return ReportsPage::groupTabs($activeTab, $_GET, $state);
+    }
+
     public function showRelatorioAuditoriaApiDps(bool $embedded = false): void
     {
         if (!$embedded) {
@@ -1327,32 +1410,45 @@ final class ReportsController
             $runId = (int) ($run['id'] ?? 0);
         }
 
-        $filterHidden = ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'auditoria_api_dps'];
-        if ($runId > 0 && is_array($run) && (string) ($run['audit_month'] ?? '') === $selectedMonth) {
+        $today = date('Y-m-d');
+        $hasRun = is_array($run) && (string) ($run['audit_month'] ?? '') === $selectedMonth;
+        echo ReportsPage::header('integridade', ReportsPage::monthPicker('auditoria_api_dps', $selectedMonth, [], $today));
+        // A aba Pasta de XMLs não é lida daqui (ela lê o disco): só "Manual".
+        echo $this->integridadeTabs('auditoria_api_dps', $hasRun ? $run : null, null);
+
+        $filterHidden = ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'auditoria_api_dps', 'mes' => $selectedMonth];
+        if ($runId > 0 && $hasRun) {
             $filterHidden['run_id'] = $runId;
         }
-        echo Ui::filterBar(
-            ['hidden' => $filterHidden],
-            Ui::field('Mês de referência', Ui::input('mes', $selectedMonth, 'month')),
-            Ui::button('Atualizar')
-            . Ui::button('Iniciar auditoria assíncrona', ['primary'], ['name' => 'start_auditoria', 'value' => '1'])
-            . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=auditoria_api_dps']),
-            'Filtro da auditoria DPS'
+        echo ReportsPage::filters(
+            $filterHidden,
+            '',
+            ReportsPage::url('auditoria_api_dps', ['mes' => $selectedMonth]),
+            'Filtro da auditoria DPS',
+            '',
+            '',
+            false,
+            'A conferência DPS × API mostra a última execução do mês; uma nova execução só começa em “Iniciar auditoria assíncrona”.',
+            'Atualizar'
         );
 
-        echo ReportView::infoCard(
+        // Começar a auditoria é sempre uma ação explícita (GET com start_auditoria=1), nunca um link de aba.
+        $startButton = ReportsPage::getButton('Iniciar auditoria assíncrona', ['tab' => 'auditoria_api_dps', 'mes' => $selectedMonth, 'start_auditoria' => '1'], ['primary']);
+        $whyFold = ReportsPage::fold(
             'Por que esta função existe',
-            [],
-            'Esta auditoria existe para conferir se as DPS geradas localmente foram reconhecidas pela API, identificar divergências entre a chave local e a chave retornada pela consulta oficial, e apontar possíveis lacunas na sequência da DPS que indiquem tentativas perdidas, falhas de persistência ou saltos sem evidência técnica.'
+            'Confere se as DPS locais foram reconhecidas pela API, se as chaves batem e se há saltos na numeração.',
+            '<p class="nfse-rel-note">Esta auditoria existe para conferir se as DPS geradas localmente foram reconhecidas pela API, identificar divergências entre a chave local e a chave retornada pela consulta oficial, e apontar possíveis lacunas na sequência da DPS que indiquem tentativas perdidas, falhas de persistência ou saltos sem evidência técnica.</p>'
         );
 
         if ($auditError !== null) {
-            echo Ui::callout('danger', 'Falha ao executar a auditoria API por DPS', $auditError);
+            echo Ui::callout('danger', 'Falha ao executar a auditoria API por DPS', $auditError, '<div class="nfse-actions nfse-relcallout__actions">' . $startButton . '</div>');
+            echo ReportsPage::folds($whyFold);
             return;
         }
 
         if (!is_array($run)) {
-            echo Ui::callout('info', 'Nenhuma execução neste mês', 'Selecione o mês desejado e clique em "Iniciar auditoria assíncrona" para criar uma execução em lotes da conferência por DPS.');
+            echo Ui::callout('info', 'Nenhuma execução neste mês', 'Clique em "Iniciar auditoria assíncrona" para criar uma execução em lotes da conferência por DPS.', '<div class="nfse-actions nfse-relcallout__actions">' . $startButton . '</div>');
+            echo ReportsPage::folds($whyFold);
             return;
         }
 
@@ -1365,43 +1461,54 @@ final class ReportsController
             'ERRO_API' => (int) ($run['erro_api_count'] ?? 0),
             'SEM_ID_DPS' => (int) ($run['sem_id_dps_count'] ?? 0),
         ];
-        $issueTone = static fn (int $n, string $tone): string => $n > 0 ? $tone : '';
-        echo Ui::kpis([
-            ['label' => 'DPS locais', 'value' => (int) ($run['total_items'] ?? 0)],
-            ['label' => 'Processadas', 'value' => (int) ($run['processed_items'] ?? 0)],
-            ['label' => 'OK', 'value' => $statusCounts['OK'], 'tone' => $issueTone($statusCounts['OK'], 'ok')],
-            ['label' => 'Sem chave local', 'value' => $statusCounts['LOCAL_SEM_CHAVE']],
-            ['label' => 'Sem chave na API', 'value' => $statusCounts['SEM_CHAVE_API'], 'tone' => $issueTone($statusCounts['SEM_CHAVE_API'], 'warn')],
-            ['label' => 'Não encontradas', 'value' => $statusCounts['NAO_ENCONTRADA'], 'tone' => $issueTone($statusCounts['NAO_ENCONTRADA'], 'warn')],
-            ['label' => 'Divergentes', 'value' => $statusCounts['CHAVE_DIVERGENTE'], 'tone' => $issueTone($statusCounts['CHAVE_DIVERGENTE'], 'danger')],
-            ['label' => 'Erros API', 'value' => $statusCounts['ERRO_API'], 'tone' => $issueTone($statusCounts['ERRO_API'], 'danger')],
-            ['label' => 'Sem ID DPS', 'value' => $statusCounts['SEM_ID_DPS']],
+        $totalItems = (int) ($run['total_items'] ?? 0);
+        $processed = (int) ($run['processed_items'] ?? 0);
+        $runInfo = ReportsSummaryService::runInfo($run);
+        $runDate = $runInfo['date'] !== '' ? $this->formatDate($runInfo['date'], 'd/m') : '';
+        $others = $statusCounts['LOCAL_SEM_CHAVE'] + $statusCounts['SEM_CHAVE_API'] + $statusCounts['NAO_ENCONTRADA'] + $statusCounts['ERRO_API'] + $statusCounts['SEM_ID_DPS'];
+        $othersTone = $statusCounts['ERRO_API'] > 0 ? 'danger' : (($statusCounts['SEM_CHAVE_API'] + $statusCounts['NAO_ENCONTRADA']) > 0 ? 'warn' : '');
+        $gapCount = (int) ($run['gap_count'] ?? 0);
+        $first = ($run['first_number'] ?? null) !== null ? (string) $run['first_number'] : '';
+        $last = ($run['last_number'] ?? null) !== null ? (string) $run['last_number'] : '';
+        $currentSeq = ($run['current_sequence_last_number'] ?? null) !== null ? (string) $run['current_sequence_last_number'] : '-';
+        echo ReportsPage::kpis([
+            ['title' => 'DPS × API · execução #' . $runId . ($runDate !== '' ? ' (' . $runDate . ')' : ''), 'items' => [
+                ['label' => 'Processadas', 'value' => number_format($processed, 0, ',', '.') . ' de ' . number_format($totalItems, 0, ',', '.'), 'sub' => 'DPS locais do mês', 'tone' => $totalItems > 0 && $processed >= $totalItems ? 'ok' : ''],
+                ['label' => 'OK', 'value' => $statusCounts['OK'], 'sub' => 'chave local = chave na API', 'tone' => $statusCounts['OK'] > 0 ? 'ok' : ''],
+                ['label' => 'Divergentes', 'value' => $statusCounts['CHAVE_DIVERGENTE'], 'sub' => 'chave local diferente da API', 'tone' => $statusCounts['CHAVE_DIVERGENTE'] > 0 ? 'danger' : ''],
+                [
+                    'label' => 'Outros resultados',
+                    'value' => $others,
+                    'sub' => 'sem chave local ' . $statusCounts['LOCAL_SEM_CHAVE'] . ' · sem chave na API ' . $statusCounts['SEM_CHAVE_API'] . ' · não encontradas ' . $statusCounts['NAO_ENCONTRADA'] . ' · erros API ' . $statusCounts['ERRO_API'] . ' · sem ID DPS ' . $statusCounts['SEM_ID_DPS'],
+                    'tone' => $othersTone,
+                ],
+            ]],
+            ['title' => 'Sequência DPS', 'items' => [
+                ['label' => 'Faixa do mês', 'value' => $first !== '' || $last !== '' ? ($first !== '' ? $first : '-') . '–' . ($last !== '' ? $last : '-') : '-', 'sub' => 'último sequencial atual: ' . $currentSeq],
+                ['label' => 'Lacunas', 'value' => $gapCount, 'tone' => $gapCount > 0 ? 'warn' : 'ok'],
+            ]],
         ]);
 
         $status = (string) ($run['status'] ?? 'pending');
-        $progressPercent = (int) ($run['total_items'] ?? 0) > 0
-            ? round((((int) ($run['processed_items'] ?? 0)) / max(1, (int) ($run['total_items'] ?? 0))) * 100)
-            : 100;
+        $progressPercent = $totalItems > 0 ? (int) round(($processed / max(1, $totalItems)) * 100) : 100;
         $isRunning = $status === 'running' || $status === 'pending';
         $lastRunError = trim((string) ($run['last_error'] ?? ''));
-        echo '<section class="nfse-card nfse-card--pad nfse-rel-info" aria-labelledby="nfse-dps-execucao">';
-        echo '<div class="nfse-sechead"><div class="nfse-sechead__text"><h3 class="nfse-card__title" id="nfse-dps-execucao">Execução assíncrona</h3></div>';
-        echo '<div class="nfse-card__summary">Run ID <b>' . $runId . '</b> · Status <b id="dps-audit-status-label">' . Ui::h($status) . '</b></div></div>';
-        echo ReportView::progress((int) $progressPercent, 'dps-audit-progress-bar');
-        echo '<div id="dps-audit-progress-text" class="nfse-rel-note">' . (int) ($run['processed_items'] ?? 0) . ' de ' . (int) ($run['total_items'] ?? 0) . ' DPS processadas (' . $progressPercent . '%).</div>';
+        $runBody = '<div class="nfse-relrun">'
+            . '<div>Status <b id="dps-audit-status-label">' . Ui::h($status) . '</b>' . ($runDate !== '' ? ' · ' . Ui::h($runDate) : '') . '</div>'
+            . ReportView::progress($progressPercent, 'dps-audit-progress-bar')
+            . '<div id="dps-audit-progress-text">' . $processed . ' de ' . $totalItems . ' DPS processadas (' . $progressPercent . '%).</div>';
         if ($isRunning) {
-            echo '<div id="dps-audit-runtime-hint" class="nfse-rel-hint">Processamento em andamento por lotes curtos. Mantenha esta página aberta até a conclusão, pois os próximos lotes e as retentativas automáticas dependem desta aba ativa no navegador.</div>';
+            $runBody .= '<div id="dps-audit-runtime-hint" class="nfse-rel-hint">Processamento em andamento por lotes curtos. Mantenha esta página aberta até a conclusão, pois os próximos lotes e as retentativas automáticas dependem desta aba ativa no navegador.</div>';
         }
-        echo '<div id="dps-audit-retry-state" class="nfse-rel-hint"' . ($isRunning ? '' : ' hidden') . '></div>';
-        echo '<div id="dps-audit-last-error" class="nfse-rel-error"' . ($lastRunError !== '' ? '' : ' hidden') . '>' . Ui::h($lastRunError) . '</div>';
-        echo '</section>';
+        $runBody .= '<div id="dps-audit-retry-state" class="nfse-rel-hint"' . ($isRunning ? '' : ' hidden') . '></div>';
+        $runBody .= '<div id="dps-audit-last-error" class="nfse-rel-error"' . ($lastRunError !== '' ? '' : ' hidden') . '>' . Ui::h($lastRunError) . '</div>';
+        $runBody .= '</div>';
+        echo Ui::callout($isRunning ? 'info' : ($lastRunError !== '' ? 'warn' : 'ok'), 'Execução assíncrona #' . $runId, '', $runBody);
 
-        echo ReportView::infoCard('Conferência da sequência DPS', [
-            ['Primeiro número no período', (string) (($run['first_number'] ?? null) !== null ? $run['first_number'] : '-')],
-            ['Último número no período', (string) (($run['last_number'] ?? null) !== null ? $run['last_number'] : '-')],
-            ['Lacunas', (int) ($run['gap_count'] ?? 0)],
-            ['Último sequencial atual', (string) (($run['current_sequence_last_number'] ?? null) !== null ? $run['current_sequence_last_number'] : '-')],
-        ]);
+        echo ReportsPage::folds(
+            $whyFold,
+            ReportsPage::fold('Avisos possíveis', '“Nenhuma execução neste mês”, “Falha ao executar a auditoria API por DPS” e, na pasta de XMLs, “NFS-e órfã cancelada”.')
+        );
 
         $statusLabelMap = [
             'OK' => ['OK', 'ok'],
@@ -1422,47 +1529,6 @@ final class ReportsController
             $dpsPage = $dpsPages;
         }
         $dpsRows = $repo->listResults($runId, 'DPS', $dpsPerPage, ($dpsPage - 1) * $dpsPerPage);
-
-        $dpsHtml = '';
-        foreach ($dpsRows as $row) {
-            $statusKey = (string) ($row['audit_status'] ?? 'SEM_ID_DPS');
-            $statusMeta = $statusLabelMap[$statusKey] ?? [$statusKey, ''];
-            $eventDate = (string) (($row['event_date'] ?? '') !== '' ? $row['event_date'] : (($row['created_at'] ?? '') !== '' ? $row['created_at'] : ''));
-            $localChave = trim((string) ($row['local_chave_acesso'] ?? ''));
-            $apiChave = trim((string) ($row['api_chave_acesso'] ?? ''));
-            $message = trim((string) ($row['audit_message'] ?? ''));
-
-            $dpsHtml .= '<tr>'
-                . '<td class="nfse-nowrap">' . Ui::h($this->formatDate($eventDate, 'd/m/Y H:i')) . '</td>'
-                . '<td>' . ReportView::invoiceLink((int) ($row['invoiceid'] ?? 0)) . '</td>'
-                . '<td class="nfse-break">' . Ui::h($this->resolveClientName($row)) . '</td>'
-                . '<td class="nfse-break nfse-mono">' . ReportView::orDash((string) ($row['id_dps'] ?? '')) . '</td>'
-                . '<td class="nfse-num">' . ReportView::orDash((string) (($row['numero_dps'] ?? null) !== null ? $row['numero_dps'] : '')) . '</td>'
-                . '<td class="nfse-num">' . ReportView::orDash((string) ($row['numero_nf'] ?? '')) . '</td>'
-                . '<td><div class="nfse-cell-stack">' . Ui::badge((string) $statusMeta[0], (string) $statusMeta[1])
-                . ($message !== '' ? '<span class="nfse-cell-meta">' . Ui::h($message) . '</span>' : '') . '</div></td>'
-                . '<td class="nfse-break nfse-mono"><div>Local: ' . Ui::h($localChave !== '' ? $localChave : '-') . '</div><div>API: ' . Ui::h($apiChave !== '' ? $apiChave : '-') . '</div></td>'
-                . '</tr>';
-        }
-        $baseDpsParams = [
-            'module' => 'OpenNfse',
-            'action' => 'relatorios',
-            'tab' => 'auditoria_api_dps',
-            'mes' => $selectedMonth,
-            'run_id' => $runId,
-            'gap_page' => $gapPage,
-        ];
-        $dpsFirst = $dpsTotal > 0 ? (($dpsPage - 1) * $dpsPerPage + 1) : 0;
-        $dpsLast = min(($dpsPage - 1) * $dpsPerPage + count($dpsRows), $dpsTotal);
-        echo ReportView::tableCard(
-            ['Data', 'Fatura', 'Cliente', 'ID DPS', ['Seq.', 'nfse-num'], ['NFS-e', 'nfse-num'], 'Status', 'Chave local / API'],
-            $dpsHtml,
-            'Nenhuma emissão com DPS foi encontrada no período selecionado.',
-            'Conferência local vs API por DPS',
-            '',
-            $this->pagedFooter($dpsFirst, $dpsLast, $dpsTotal, 'DPS', $baseDpsParams, $dpsPage, $dpsPages, '', 'dps_page'),
-            'nfse-dps-conferencia'
-        );
 
         $gapPerPage = 100;
         $gapTotal = $repo->countResults($runId, 'GAP');
@@ -1491,14 +1557,58 @@ final class ReportsController
         ];
         $gapFirst = $gapTotal > 0 ? (($gapPage - 1) * $gapPerPage + 1) : 0;
         $gapLast = min(($gapPage - 1) * $gapPerPage + count($gapRows), $gapTotal);
-        echo ReportView::tableCard(
+        echo ReportsPage::tableCard(
+            'Lacunas na sequência DPS',
+            ReportsPage::count($gapTotal),
+            $gapTotal > 0 ? 'warn' : 'ok',
+            $startButton,
             [['Seq.', 'nfse-num'], 'ID DPS esperado', 'Classificação', ['Evidências', 'nfse-num'], 'Leitura'],
             $gapHtml,
-            'Nenhuma lacuna foi identificada na sequência das DPS do período.',
-            'Lacunas na sequência DPS',
-            '',
-            $this->pagedFooter($gapFirst, $gapLast, $gapTotal, 'lacunas', $baseGapParams, $gapPage, $gapPages, '', 'gap_page'),
+            ['Nenhuma lacuna na sequência das DPS do período', 'A numeração das DPS do mês não tem saltos.'],
+            ReportsPage::footer(Ui::rangeText($gapFirst, $gapLast, $gapTotal, 'lacunas') . ($gapTotal > 0 ? ' (100 por página)' : ''), '', $this->pagedPager($baseGapParams, $gapPage, $gapPages, 'gap_page')),
             'nfse-dps-lacunas'
+        );
+
+        $dpsHtml = '';
+        foreach ($dpsRows as $row) {
+            $statusKey = (string) ($row['audit_status'] ?? 'SEM_ID_DPS');
+            $statusMeta = $statusLabelMap[$statusKey] ?? [$statusKey, ''];
+            $eventDate = (string) (($row['event_date'] ?? '') !== '' ? $row['event_date'] : (($row['created_at'] ?? '') !== '' ? $row['created_at'] : ''));
+            $localChave = trim((string) ($row['local_chave_acesso'] ?? ''));
+            $apiChave = trim((string) ($row['api_chave_acesso'] ?? ''));
+            $message = trim((string) ($row['audit_message'] ?? ''));
+
+            $dpsHtml .= '<tr>'
+                . '<td class="nfse-nowrap">' . Ui::h($this->formatDate($eventDate, 'd/m/Y H:i')) . '</td>'
+                . '<td>' . ReportsPage::invoiceAndClient((int) ($row['invoiceid'] ?? 0), $this->resolveClientName($row)) . '</td>'
+                . '<td class="nfse-break nfse-mono">' . ReportView::orDash((string) ($row['id_dps'] ?? '')) . '</td>'
+                . '<td class="nfse-num">' . ReportView::orDash((string) (($row['numero_dps'] ?? null) !== null ? $row['numero_dps'] : '')) . '</td>'
+                . '<td class="nfse-num">' . ReportView::orDash((string) ($row['numero_nf'] ?? '')) . '</td>'
+                . '<td><div class="nfse-cell-stack">' . Ui::badge((string) $statusMeta[0], (string) $statusMeta[1])
+                . ($message !== '' ? '<span class="nfse-cell-meta">' . Ui::h($message) . '</span>' : '') . '</div></td>'
+                . '<td class="nfse-break nfse-mono"><div>Local: ' . Ui::h($localChave !== '' ? $localChave : '-') . '</div><div>API: ' . Ui::h($apiChave !== '' ? $apiChave : '-') . '</div></td>'
+                . '</tr>';
+        }
+        $baseDpsParams = [
+            'module' => 'OpenNfse',
+            'action' => 'relatorios',
+            'tab' => 'auditoria_api_dps',
+            'mes' => $selectedMonth,
+            'run_id' => $runId,
+            'gap_page' => $gapPage,
+        ];
+        $dpsFirst = $dpsTotal > 0 ? (($dpsPage - 1) * $dpsPerPage + 1) : 0;
+        $dpsLast = min(($dpsPage - 1) * $dpsPerPage + count($dpsRows), $dpsTotal);
+        echo ReportsPage::tableCard(
+            'DPS conferidas na API',
+            ReportsPage::count($dpsTotal),
+            '',
+            '',
+            ['Data', 'Fatura e cliente', 'ID DPS', ['Seq.', 'nfse-num'], ['NFS-e', 'nfse-num'], 'Resultado', 'Chave local / API'],
+            $dpsHtml,
+            ['Nenhuma emissão com DPS foi encontrada no período selecionado.'],
+            ReportsPage::footer(Ui::rangeText($dpsFirst, $dpsLast, $dpsTotal, 'DPS') . ($dpsTotal > 0 ? ' (100 por página)' : ''), '', $this->pagedPager($baseDpsParams, $dpsPage, $dpsPages, 'dps_page')),
+            'nfse-dps-conferencia'
         );
 
         if ($status === 'running' || $status === 'pending') {
@@ -2445,8 +2555,12 @@ final class ReportsController
         return '';
     }
 
+    /** Leituras da pasta de XMLs feitas nesta requisição (buildXmlAuditData); os testes conferem que a aba DPS não lê. */
+    public static int $xmlAuditDiskReads = 0;
+
     private function buildXmlAuditData(string $selectedMonth): array
     {
+        self::$xmlAuditDiskReads++;
         $config = (new ConfigRepository())->get();
         $environment = trim((string) ($config['environment'] ?? ''));
         $serie = trim((string) ($config['serie_dps'] ?? ''));

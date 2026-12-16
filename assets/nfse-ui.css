@@ -1053,3 +1053,5 @@
   .nfse-relkpis__items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .nfse-field--grow { flex-basis: 100%; }
 }
+.nfse-relcallout__actions { margin-top: var(--space-2); }
+.nfse-callout .nfse-relcallout__actions .nfse-btn { text-decoration: none; }
