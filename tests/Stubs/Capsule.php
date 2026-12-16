@@ -91,6 +91,8 @@ final class Capsule
         self::$schemaCalls = 0;
         CapsuleQueryStub::$selectRaws = [];
         CapsuleQueryStub::$whereRaws = [];
+        CapsuleConnectionStub::$pdo = null;
+        CapsuleConnectionStub::$selectRows = [];
         if (class_exists(\OpenNfse\Repositories\LedgerCreditRepository::class)) {
             \OpenNfse\Repositories\LedgerCreditRepository::forgetColumnCache();
         }
@@ -286,6 +288,24 @@ final class CapsuleQueryStub
 
 final class CapsuleConnectionStub
 {
+    /** Banco real opcional (SQLite em memória) para testes de consultas cruas com select(). */
+    public static ?\PDO $pdo = null;
+
+    /** @var array<int, object> resposta de select() sem $pdo */
+    public static array $selectRows = [];
+
+    /** @return array<int, object> */
+    public function select(string $sql, array $bindings = []): array
+    {
+        if (self::$pdo === null) {
+            return self::$selectRows;
+        }
+        $stmt = self::$pdo->prepare($sql);
+        $stmt->execute($bindings);
+
+        return $stmt->fetchAll(\PDO::FETCH_OBJ);
+    }
+
     public function transaction(callable $callback): mixed
     {
         return $callback();

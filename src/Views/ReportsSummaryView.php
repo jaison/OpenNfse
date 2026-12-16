@@ -396,6 +396,7 @@ final class ReportsSummaryView
         $total = (int) $card['total'];
         $canceladas = (int) $card['canceladas'];
         $validas = (int) $card['validas'];
+        $estrangeiras = (int) ($card['estrangeiras'] ?? 0);
 
         $html = '<section class="nfse-card nfse-fech" aria-labelledby="nfse-resumo-fechamento">';
         $html .= '<div class="nfse-fech__top">';
@@ -424,7 +425,8 @@ final class ReportsSummaryView
             $html .= self::kpi(
                 'Quantidade de notas no ZIP',
                 $total === 1 ? '1 nota' : self::int($total) . ' notas',
-                ($validas === 1 ? '1 válida' : self::int($validas) . ' válidas') . ' e '
+                ($validas === 1 ? '1 válida' : self::int($validas) . ' válidas')
+                    . ($estrangeiras > 0 ? ' (' . self::int($estrangeiras) . ' para estrangeiros)' : '') . ' e '
                     . ($canceladas === 1 ? '1 cancelada' : self::int($canceladas) . ' canceladas')
             );
         } else {

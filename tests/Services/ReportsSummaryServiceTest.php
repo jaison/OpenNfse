@@ -365,7 +365,7 @@ final class ReportsSummaryServiceTest extends TestCase
         $methods = array_values(array_unique(array_map(static fn (string $c): string => explode(' ', $c)[0], $spy->calls)));
         sort($methods);
         // Só as leituras da fonte (banco); sem nota no período, nem a série por dia é lida.
-        $this->assertSame(['countFalhas', 'falhas', 'logsDoPeriodo', 'nfseFaturaNaoPaga', 'notasDoPeriodo', 'pagasSemNota', 'ultimaAuditoriaDps'], $methods);
+        $this->assertSame(['competenciaZip', 'countFalhas', 'falhas', 'logsDoPeriodo', 'nfseFaturaNaoPaga', 'notasDoPeriodo', 'pagasSemNota', 'ultimaAuditoriaDps'], $methods);
         // start_auditoria/sync_nsu na URL do resumo não disparam nada nem passam adiante.
         $this->assertStringNotContainsString('start_auditoria', $html);
         $this->assertStringNotContainsString('sync_nsu', $html);

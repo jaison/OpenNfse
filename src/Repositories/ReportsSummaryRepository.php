@@ -83,8 +83,12 @@ final class ReportsSummaryRepository implements ReportsSummarySource
             'emitidas' => (int) ($emitidas['total_notas'] ?? 0),
             'canceladas' => (int) ($canceladas['total_notas'] ?? 0),
             'valor_emitidas' => (float) ($emitidas['total_valor'] ?? 0),
-            'valor_canceladas' => (float) ($canceladas['total_valor'] ?? 0),
         ];
+    }
+
+    public function competenciaZip(string $start, string $end): array
+    {
+        return (new ReportRepository())->competenciaZipSummary($start, $end);
     }
 
     public function emitidasPorDia(string $start, string $end): array

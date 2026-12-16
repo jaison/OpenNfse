@@ -37,9 +37,17 @@ interface ReportsSummarySource
     /**
      * Notas do período com a regra da aba emitidas (ReportRepository::summaryNotas).
      *
-     * @return array{emitidas: int, canceladas: int, valor_emitidas: float, valor_canceladas: float}
+     * @return array{emitidas: int, canceladas: int, valor_emitidas: float}
      */
     public function notasDoPeriodo(string $start, string $end): array;
+
+    /**
+     * Totais do ZIP por competência do mês (um documento por chave de acesso, a partir do histórico
+     * fiscal): ReportRepository::competenciaZipSummary.
+     *
+     * @return array{total: int, canceladas: int, estrangeiras: int, valor_emitidas: float, valor_canceladas: float}
+     */
+    public function competenciaZip(string $start, string $end): array;
 
     /**
      * Notas emitidas por dia (Y-m-d => quantidade), as mesmas do gráfico da Dashboard.

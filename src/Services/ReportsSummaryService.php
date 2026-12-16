@@ -217,9 +217,9 @@ final class ReportsSummaryService
 
     /**
      * Fechamento contábil: sempre o último mês fechado antes do mês de $today (a mesma regra dos atalhos
-     * de ZIP por competência da aba Emitidas), sem olhar o período do resumo. Números pela mesma base da
-     * aba Emitidas (data de emissão, soma do total da fatura): emitidas no mês, inclusive as canceladas
-     * depois, e as canceladas à parte. Os outros 2 meses fechados só viram links de download.
+     * de ZIP por competência da aba Emitidas), sem olhar o período do resumo. Números pela mesma base do
+     * ZIP: um documento por chave de acesso (reemissões contam cada nota), canceladas no mês de emissão.
+     * Os outros 2 meses fechados só viram links de download.
      *
      * @return array<string, mixed>
      */
@@ -229,10 +229,9 @@ final class ReportsSummaryService
         $atual = array_pop($presets) ?? ['data_inicial' => '', 'data_final' => ''];
         $start = (string) $atual['data_inicial'];
         $end = (string) $atual['data_final'];
-        $notas = $this->source->notasDoPeriodo($start, $end);
-        $validas = (int) $notas['emitidas'];
-        $canceladas = (int) $notas['canceladas'];
-        $valorCanceladas = (float) ($notas['valor_canceladas'] ?? 0);
+        $zip = $this->source->competenciaZip($start, $end);
+        $total = (int) $zip['total'];
+        $canceladas = (int) $zip['canceladas'];
 
         $outros = [];
         foreach (array_reverse($presets) as $preset) {
@@ -247,11 +246,12 @@ final class ReportsSummaryService
             'month' => substr($start, 0, 7),
             'start' => $start,
             'end' => $end,
-            'total' => $validas + $canceladas,
-            'validas' => $validas,
+            'total' => $total,
+            'validas' => $total - $canceladas,
             'canceladas' => $canceladas,
-            'valor_emitidas' => (float) $notas['valor_emitidas'] + $valorCanceladas,
-            'valor_canceladas' => $valorCanceladas,
+            'estrangeiras' => (int) $zip['estrangeiras'],
+            'valor_emitidas' => (float) $zip['valor_emitidas'],
+            'valor_canceladas' => (float) $zip['valor_canceladas'],
             'outros' => $outros,
         ];
     }

@@ -21,10 +21,10 @@ final class SpyReportsSummarySource implements ReportsSummarySource
     public array $pagas = ['has_gateways' => true, 'total' => 0, 'sample' => []];
     /** @var array{total_notas: int, total_nao_pagas: int, total_pagas_depois: int, sample: array<int, array<string, mixed>>} */
     public array $naoPagas = ['total_notas' => 0, 'total_nao_pagas' => 0, 'total_pagas_depois' => 0, 'sample' => []];
-    /** @var array{emitidas: int, canceladas: int, valor_emitidas: float, valor_canceladas?: float} */
-    public array $notas = ['emitidas' => 0, 'canceladas' => 0, 'valor_emitidas' => 0.0, 'valor_canceladas' => 0.0];
-    /** @var array<string, array<string, mixed>> por "inicio fim"; sem entrada, $notas */
-    public array $notasPorPeriodo = [];
+    /** @var array{emitidas: int, canceladas: int, valor_emitidas: float} */
+    public array $notas = ['emitidas' => 0, 'canceladas' => 0, 'valor_emitidas' => 0.0];
+    /** @var array{total: int, canceladas: int, estrangeiras: int, valor_emitidas: float, valor_canceladas: float} */
+    public array $competencia = ['total' => 0, 'canceladas' => 0, 'estrangeiras' => 0, 'valor_emitidas' => 0.0, 'valor_canceladas' => 0.0];
     /** @var array<string, int> */
     public array $porDia = [];
     /** @var array<string, mixed>|null */
@@ -61,7 +61,13 @@ final class SpyReportsSummarySource implements ReportsSummarySource
     public function notasDoPeriodo(string $start, string $end): array
     {
         $this->calls[] = 'notasDoPeriodo ' . $start . ' ' . $end;
-        return $this->notasPorPeriodo[$start . ' ' . $end] ?? $this->notas;
+        return $this->notas;
+    }
+
+    public function competenciaZip(string $start, string $end): array
+    {
+        $this->calls[] = 'competenciaZip ' . $start . ' ' . $end;
+        return $this->competencia;
     }
 
     public function emitidasPorDia(string $start, string $end): array

@@ -258,6 +258,77 @@ final class ReportRepository
             . "nid.emitida_em, CONCAT(nid.competencia, ' 00:00:00'), nid.created_at, h.created_at)";
     }
 
+    /**
+     * Totais do ZIP por competência (exportRelatoriosZip com zip_layout=competencia, status EMITIDA,CANCELADA,
+     * sem filtro de fatura ou cliente) numa só consulta agregada, com a regra de buildCompetenciaZipDocuments:
+     * - um documento por chave de acesso com EMISSAO ou CANCELAMENTO (com cancelado_em) do histórico na
+     *   data de referência do mês; a chave é cancelada se tiver CANCELAMENTO em qualquer data ou se a linha
+     *   atual do mês com a chave estiver CANCELADA (a cancelada fica no mês de emissão);
+     * - mais as linhas atuais do mês (EMITIDA ou CANCELADA) sem chave ou com chave que o histórico não tem.
+     * Valor: total da fatura de cada documento (o histórico não guarda o valor da nota).
+     * Diferenças possíveis para o ZIP: documento sem XML gravado ou com o arquivo ausente no disco (o ZIP
+     * pula) e meses acima dos limites de leitura do ZIP (20.000 registros de histórico, 5.000 notas).
+     *
+     * @return array{total: int, canceladas: int, estrangeiras: int, valor_emitidas: float, valor_canceladas: float}
+     */
+    public function competenciaZipSummary(string $start, string $end): array
+    {
+        $from = $start . ' 00:00:00';
+        $to = $end . ' 23:59:59';
+        $historyRef = "COALESCE(h.emitida_em, CONCAT(h.competencia, ' 00:00:00'), "
+            . "nk.emitida_em, CONCAT(nk.competencia, ' 00:00:00'), nk.created_at, h.created_at)";
+        $notaRef = $this->notaReferenceDateExpression('n');
+        $notaCancelRef = $this->notaReferenceDateExpression('nc');
+        $documento = "(%s.tipo_registro = 'EMISSAO' OR (%s.tipo_registro = 'CANCELAMENTO' AND %s.cancelado_em IS NOT NULL))";
+
+        $sql = 'SELECT COUNT(*) AS total,'
+            . ' COALESCE(SUM(d.cancelada), 0) AS canceladas,'
+            . " COALESCE(SUM(CASE WHEN d.cancelada = 0 AND UPPER(COALESCE(d.country, '')) <> 'BR' THEN 1 ELSE 0 END), 0) AS estrangeiras,"
+            . ' COALESCE(SUM(d.valor), 0) AS valor_emitidas,'
+            . ' COALESCE(SUM(CASE WHEN d.cancelada = 1 THEN d.valor ELSE 0 END), 0) AS valor_canceladas'
+            . ' FROM ('
+            // Histórico: uma linha por chave de acesso.
+            . ' SELECT h.chave_acesso AS chave, MAX(i.total) AS valor, MAX(c.country) AS country,'
+            . ' CASE WHEN EXISTS (SELECT 1 FROM mod_opennfse_notas_history hc'
+            . ' JOIN tblinvoices ic ON ic.id = hc.invoiceid JOIN tblclients cc ON cc.id = hc.userid'
+            . " WHERE hc.chave_acesso = h.chave_acesso AND hc.tipo_registro = 'CANCELAMENTO' AND hc.cancelado_em IS NOT NULL)"
+            . ' OR EXISTS (SELECT 1 FROM mod_opennfse_notas nc'
+            . ' JOIN tblinvoices inc ON inc.id = nc.invoiceid JOIN tblclients cnc ON cnc.id = nc.userid'
+            . " WHERE nc.chave_acesso = h.chave_acesso AND nc.status = 'CANCELADA'"
+            . ' AND ' . $notaCancelRef . ' >= ? AND ' . $notaCancelRef . ' <= ?)'
+            . ' THEN 1 ELSE 0 END AS cancelada'
+            . ' FROM mod_opennfse_notas_history h'
+            . ' JOIN tblinvoices i ON i.id = h.invoiceid'
+            . ' JOIN tblclients c ON c.id = h.userid'
+            . ' LEFT JOIN mod_opennfse_notas nk ON nk.chave_acesso = h.chave_acesso'
+            . " WHERE h.chave_acesso IS NOT NULL AND h.chave_acesso <> ''"
+            . ' AND ' . sprintf($documento, 'h', 'h', 'h')
+            . ' AND ' . $historyRef . ' >= ? AND ' . $historyRef . ' <= ?'
+            . ' GROUP BY h.chave_acesso'
+            . ' UNION ALL'
+            // Linhas atuais que o histórico não cobre.
+            . " SELECT n.chave_acesso AS chave, i.total AS valor, c.country AS country, CASE WHEN n.status = 'CANCELADA' THEN 1 ELSE 0 END AS cancelada"
+            . ' FROM mod_opennfse_notas n'
+            . ' JOIN tblinvoices i ON i.id = n.invoiceid'
+            . ' JOIN tblclients c ON c.id = n.userid'
+            . " WHERE n.status IN ('EMITIDA', 'CANCELADA')"
+            . ' AND ' . $notaRef . ' >= ? AND ' . $notaRef . ' <= ?'
+            . " AND (n.chave_acesso IS NULL OR n.chave_acesso = '' OR NOT EXISTS (SELECT 1 FROM mod_opennfse_notas_history hx"
+            . ' WHERE hx.chave_acesso = n.chave_acesso AND ' . sprintf($documento, 'hx', 'hx', 'hx') . '))'
+            . ') d';
+
+        $rows = Capsule::connection()->select($sql, [$from, $to, $from, $to, $from, $to]);
+        $row = isset($rows[0]) ? (array) $rows[0] : [];
+
+        return [
+            'total' => (int) ($row['total'] ?? 0),
+            'canceladas' => (int) ($row['canceladas'] ?? 0),
+            'estrangeiras' => (int) ($row['estrangeiras'] ?? 0),
+            'valor_emitidas' => (float) ($row['valor_emitidas'] ?? 0),
+            'valor_canceladas' => (float) ($row['valor_canceladas'] ?? 0),
+        ];
+    }
+
     public function summaryNotas(array $filters): array
     {
         $q = Capsule::table('mod_opennfse_notas as n')
