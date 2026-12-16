@@ -38,6 +38,7 @@ use WHMCS\Database\Capsule;
 use OpenNfse\Controllers\Support\AdminHelpersTrait;
 use OpenNfse\Views\ReportView;
 use OpenNfse\Views\ReportsNav;
+use OpenNfse\Views\ReportsPage;
 use OpenNfse\Views\ReportsSummaryView;
 use OpenNfse\Views\Ui;
 
@@ -202,6 +203,9 @@ final class ReportsController
         'logs' => 'showRelatorioLogs',
     ];
 
+    /** Abas que ainda usam o cabeçalho antigo (as demais desenham o cabeçalho de ReportsPage). */
+    private const LEGACY_HEADER_TABS = ['historico_fiscal', 'auditoria', NfseNaoPagasReportController::TAB, 'auditoria_api_dps', 'xml_auditoria', 'falhas', 'logs'];
+
     /** Aba pedida na URL; ausente ou desconhecida abre o resumo. */
     public static function resolveTab(mixed $tab): string
     {
@@ -236,7 +240,9 @@ final class ReportsController
         echo '<div class="nfse-ui nfse-page">';
         echo ReportsNav::render($active, $_GET, $this->subnavPills());
         echo '<div class="nfse-rel-content">';
-        echo Ui::sectionHeader((string) $activeMeta['label'], (string) $activeMeta['summary'], '', 'nfse-rel-secao');
+        if (in_array($active, self::LEGACY_HEADER_TABS, true)) {
+            echo Ui::sectionHeader((string) $activeMeta['label'], (string) $activeMeta['summary'], '', 'nfse-rel-secao');
+        }
 
         $method = self::TAB_METHODS[$active];
         $this->{$method}(true);
@@ -326,16 +332,17 @@ final class ReportsController
             $this->redirectRelatorios('emitidas');
         }
 
+        $today = date('Y-m-d');
         $msg = trim((string) ($_REQUEST['msg'] ?? ''));
         $invoiceFilter = trim((string) ($_REQUEST['invoiceid'] ?? ''));
-        $dataInicial = trim((string) ($_REQUEST['data_inicial'] ?? ''));
-        $dataFinal = trim((string) ($_REQUEST['data_final'] ?? ''));
-        if ($dataInicial === '') {
-            $dataInicial = date('Y-m-01');
+        // Emitidas sempre tem período: sem datas, o mês atual até hoje (como antes); data faltando também.
+        $period = ReportsPage::rangePeriod($_REQUEST, $today, 'mes_atual');
+        if ($period['key'] === 'todas') {
+            $period = ReportsPage::rangePeriod([], $today, 'mes_atual');
         }
-        if ($dataFinal === '') {
-            $dataFinal = date('Y-m-d');
-        }
+        $dataInicial = $period['start'] !== '' ? $period['start'] : date('Y-m-01');
+        $dataFinal = $period['end'] !== '' ? $period['end'] : $today;
+        $period = ['key' => $period['key'], 'start' => $dataInicial, 'end' => $dataFinal];
         $status = trim((string) ($_REQUEST['status'] ?? 'EMITIDA,CANCELADA'));
         $cliente = trim((string) ($_REQUEST['cliente'] ?? ''));
         $perPage = (int) ($_REQUEST['per_page'] ?? 50);
@@ -365,6 +372,9 @@ final class ReportsController
         $offset = ($page - 1) * $perPage;
         $rows = $repo->listNotas($filters, $perPage, $offset);
 
+        $keep = ['invoiceid' => $invoiceFilter, 'cliente' => $cliente, 'status' => $status !== 'EMITIDA,CANCELADA' ? $status : ''];
+        echo ReportsPage::header('notas', ReportsPage::rangePicker('emitidas', $period, ['mes_atual', 'mes_anterior', 'personalizado'], $keep, $today));
+
         $messages = [
             'status_done' => ['ok', 'Consulta de status executada.'],
             'status_error' => ['danger', 'Erro ao consultar status. Verifique os logs do módulo.'],
@@ -380,6 +390,9 @@ final class ReportsController
             echo Ui::callout($messages[$msg][0], $messages[$msg][1]);
         }
 
+        // Contagem só da aba aberta: a de Cancelamentos exigiria montar o histórico fiscal aqui.
+        echo ReportsPage::groupTabs('emitidas', $_GET, ['emitidas' => ['count' => ReportsPage::count($totalNotas)]]);
+
         $statusOptions = [
             '' => 'Todos os status',
             'EMITIDA,CANCELADA' => 'Emitidas e Canceladas',
@@ -389,38 +402,20 @@ final class ReportsController
             'REJEITADA' => 'Rejeitada',
             'ERRO' => 'Erro',
         ];
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'emitidas', 'per_page' => $perPage]],
-            Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'ID da fatura'], 'nfse-input--w-sm'))
-            . Ui::field('Data inicial', Ui::input('data_inicial', $dataInicial, 'date'))
-            . Ui::field('Data final', Ui::input('data_final', $dataFinal, 'date'))
-            . Ui::field('Status', Ui::select('status', $statusOptions, $status, [], 'nfse-input--w-md'))
-            . Ui::field('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Cliente (ID ou nome)'], 'nfse-input--w-lg')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=emitidas']),
-            'Filtros das notas emitidas'
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'emitidas', 'per_page' => $perPage] + ReportsPage::periodParams($period),
+            Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'Nº da fatura'], 'nfse-input--w-sm'))
+            . ReportsPage::wideField('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Nome ou ID do cliente'])),
+            ReportsPage::url('emitidas', [], ReportsPage::periodParams($period)),
+            'Filtros das notas emitidas',
+            Ui::field('Status', Ui::select('status', $statusOptions, $status, [], 'nfse-input--w-md')),
+            'Status',
+            $status !== 'EMITIDA,CANCELADA'
         );
-
-        $recentCompetencias = $this->buildRecentCompetenciaZipPresets();
-        if (!empty($recentCompetencias)) {
-            $chips = '';
-            foreach ($recentCompetencias as $preset) {
-                $chips .= $this->postButton(
-                    'relatoriosExportZip',
-                    (string) ($preset['label'] ?? ''),
-                    self::competenciaZipParams((string) ($preset['data_inicial'] ?? ''), (string) ($preset['data_final'] ?? ''), $invoiceFilter),
-                    'nfse-chip'
-                );
-            }
-            echo '<section class="nfse-card nfse-rel-shortcuts" aria-labelledby="nfse-rel-competencia">';
-            echo '<div class="nfse-rel-shortcuts__text"><div class="nfse-rel-shortcuts__title" id="nfse-rel-competencia">Baixar XMLs por competência</div>';
-            echo '<div class="nfse-rel-shortcuts__summary">ZIP dos 3 últimos meses fechados, com as notas emitidas e canceladas de cada mês.</div></div>';
-            echo '<div class="nfse-chips" role="group" aria-label="Últimos 3 períodos fechados">' . $chips . '</div>';
-            echo '</section>';
-        }
 
         $statusParts = array_values(array_filter(array_map('trim', explode(',', $status)), static fn (string $v): bool => $v !== ''));
         $showSplitTotals = count($statusParts) === 2 && in_array('EMITIDA', $statusParts, true) && in_array('CANCELADA', $statusParts, true);
-        $kpis = [['label' => 'Total de notas', 'value' => (int) ($summary['total_notas'] ?? 0)]];
+        $kpis = [];
         if ($showSplitTotals) {
             $filtersEmitidas = $filters;
             $filtersEmitidas['status'] = 'EMITIDA';
@@ -428,12 +423,16 @@ final class ReportsController
             $filtersCanceladas['status'] = 'CANCELADA';
             $sumEmitidas = $repo->summaryNotas($filtersEmitidas);
             $sumCanceladas = $repo->summaryNotas($filtersCanceladas);
-            $kpis[] = ['label' => 'Valor emitidas', 'value' => $this->formatMoney((float) ($sumEmitidas['total_valor'] ?? 0), 'R$ ', '')];
-            $kpis[] = ['label' => 'Valor canceladas', 'value' => $this->formatMoney((float) ($sumCanceladas['total_valor'] ?? 0), 'R$ ', '')];
+            $nEmitidas = (int) ($sumEmitidas['total_notas'] ?? 0);
+            $nCanceladas = (int) ($sumCanceladas['total_notas'] ?? 0);
+            $kpis[] = ['label' => 'Total de notas', 'value' => $totalNotas, 'sub' => number_format($nEmitidas, 0, ',', '.') . ($nEmitidas === 1 ? ' emitida e ' : ' emitidas e ') . number_format($nCanceladas, 0, ',', '.') . ($nCanceladas === 1 ? ' cancelada' : ' canceladas')];
+            $kpis[] = ['label' => 'Valor das emitidas', 'value' => $this->formatMoney((float) ($sumEmitidas['total_valor'] ?? 0), 'R$ ', ''), 'sub' => 'Notas válidas no período'];
+            $kpis[] = ['label' => 'Valor das canceladas', 'value' => $this->formatMoney((float) ($sumCanceladas['total_valor'] ?? 0), 'R$ ', ''), 'sub' => $nCanceladas === 1 ? '1 nota cancelada' : number_format($nCanceladas, 0, ',', '.') . ' notas canceladas', 'tone' => $nCanceladas > 0 ? 'canceled' : ''];
         } else {
+            $kpis[] = ['label' => 'Total de notas', 'value' => $totalNotas];
             $kpis[] = ['label' => 'Valor total', 'value' => $this->formatMoney((float) ($summary['total_valor'] ?? 0), 'R$ ', '')];
         }
-        echo Ui::kpis($kpis);
+        echo ReportsPage::kpis([['items' => $kpis]]);
 
         $rowsHtml = '';
         foreach ($rows as $row) {
@@ -443,6 +442,7 @@ final class ReportsController
             $statusRow = (string) ($row['status'] ?? '');
             $dataRef = (string) ($row['reference_date'] ?? $row['emitida_em'] ?? $row['nfse_updated_at'] ?? '');
             $dataFmt = $this->formatDate($dataRef, 'd/m/Y');
+            $cancelFmt = $this->formatDate((string) ($row['cancelado_em'] ?? ''), 'd/m/Y');
             $valor = (float) ($row['invoice_total'] ?? 0);
             $prefix = (string) ($row['currency_prefix'] ?? 'R$ ');
             $suffix = (string) ($row['currency_suffix'] ?? '');
@@ -453,6 +453,7 @@ final class ReportsController
                 . '<td class="nfse-num">' . ReportView::orDash($numeroNfse) . '</td>'
                 . '<td>' . ReportView::invoiceLink($invoiceId) . '</td>'
                 . '<td class="nfse-break">' . Ui::h($clienteNome) . '</td>'
+                . '<td class="nfse-nowrap">' . ReportView::orDash($cancelFmt) . '</td>'
                 . '<td class="nfse-num nfse-nowrap">' . Ui::h($this->formatMoney($valor, $prefix, $suffix)) . '</td>'
                 . '</tr>';
         }
@@ -478,33 +479,40 @@ final class ReportsController
         ];
         $firstItem = $totalNotas > 0 ? ($offset + 1) : 0;
         $lastItem = min($offset + count($rows), $totalNotas);
-        $footer = $this->pagedFooter(
-            $firstItem,
-            $lastItem,
-            $totalNotas,
-            'registros',
-            $baseParams,
-            $page,
-            $totalPages,
-            Ui::pageForm(
+        $footer = ReportsPage::footer(
+            Ui::rangeText($firstItem, $lastItem, $totalNotas, 'notas'),
+            ReportsPage::perPage(
                 ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'emitidas', 'invoiceid' => $invoiceFilter, 'data_inicial' => $dataInicial, 'data_final' => $dataFinal, 'status' => $status, 'cliente' => $cliente],
                 $page,
                 $totalPages,
                 $perPage,
                 [50, 100, 500]
-            )
-            . $this->postButton('relatoriosExportZip', 'Baixar XMLs do período escolhido', $exportParams)
-            . $this->postButton('relatoriosExport', 'Exportar CSV', $exportParams)
+            ),
+            Ui::pager($baseParams, $page, $totalPages)
         );
 
-        echo ReportView::tableCard(
-            ['Data', 'Status', ['NFS-e', 'nfse-num'], 'Fatura', 'Cliente', ['Valor', 'nfse-num']],
+        $competencias = '';
+        foreach ($this->buildRecentCompetenciaZipPresets() as $preset) {
+            $competencias .= $this->postButton(
+                'relatoriosExportZip',
+                (string) ($preset['label'] ?? '') . '/' . substr((string) ($preset['data_inicial'] ?? ''), 0, 4),
+                self::competenciaZipParams((string) ($preset['data_inicial'] ?? ''), (string) ($preset['data_final'] ?? ''), $invoiceFilter),
+                'nfse-linkbtn'
+            );
+        }
+
+        echo ReportsPage::tableCard(
+            'Notas do período',
+            ReportsPage::count($totalNotas),
+            '',
+            $this->postButton('relatoriosExport', 'Exportar CSV', $exportParams, 'nfse-btn')
+            . $this->postButton('relatoriosExportZip', 'Baixar XMLs do período (ZIP)', $exportParams, 'nfse-btn'),
+            ['Data', 'Status', ['NFS-e', 'nfse-num'], 'Fatura', 'Cliente', 'Cancelada em', ['Valor', 'nfse-num']],
             $rowsHtml,
-            'Nenhuma nota encontrada para os critérios selecionados.',
-            '',
-            '',
+            ['Nenhuma nota encontrada para os critérios selecionados.'],
             $footer,
-            'nfse-rel-secao'
+            'nfse-rel-notas',
+            $competencias !== '' ? '<span>ZIP por competência (meses fechados, notas emitidas e canceladas de cada mês):</span>' . $competencias : ''
         );
     }
 
@@ -584,8 +592,11 @@ final class ReportsController
             $this->redirectRelatorios('cancelamentos');
         }
 
-        $dataInicial = trim((string) ($_REQUEST['data_inicial'] ?? ''));
-        $dataFinal = trim((string) ($_REQUEST['data_final'] ?? ''));
+        $today = date('Y-m-d');
+        // Sem datas: todos os cancelamentos (os 200 mais recentes), como antes.
+        $period = ReportsPage::rangePeriod($_REQUEST, $today, 'todas');
+        $dataInicial = $period['start'];
+        $dataFinal = $period['end'];
         $cliente = trim((string) ($_REQUEST['cliente'] ?? ''));
 
         $filters = [
@@ -599,13 +610,29 @@ final class ReportsController
         $this->ensureFiscalHistoryReady();
         $repo = new ReportRepository();
         $rows = $repo->listCancelamentos($filters, 200);
+        $count = count($rows);
 
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'cancelamentos']],
-            Ui::field('Data inicial', Ui::input('data_inicial', $dataInicial, 'date'))
-            . Ui::field('Data final', Ui::input('data_final', $dataFinal, 'date'))
-            . Ui::field('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Cliente (ID ou nome)'], 'nfse-input--w-lg')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=cancelamentos']),
+        echo ReportsPage::header('notas', ReportsPage::rangePicker('cancelamentos', $period, ['mes_atual', 'mes_anterior', 'todas', 'personalizado'], ['cliente' => $cliente], $today));
+
+        // Emitidas abre com o mesmo período (sem datas, o mês atual): um COUNT só, a mesma consulta da aba.
+        $tabState = ['cancelamentos' => ['count' => ReportsPage::count($count, $count >= 200), 'tone' => $count > 0 ? 'cancelada' : 'neutro']];
+        try {
+            $emitidasStart = $dataInicial !== '' ? $dataInicial : date('Y-m-01');
+            $emitidasEnd = $dataFinal !== '' ? $dataFinal : $today;
+            if ($period['key'] === 'todas') {
+                [$emitidasStart, $emitidasEnd] = [date('Y-m-01'), $today];
+            }
+            $emitidas = $repo->summaryNotas(['data_inicial' => $emitidasStart, 'data_final' => $emitidasEnd, 'status' => 'EMITIDA,CANCELADA']);
+            $tabState['emitidas'] = ['count' => ReportsPage::count((int) ($emitidas['total_notas'] ?? 0))];
+        } catch (\Throwable $e) {
+            // Sem contagem.
+        }
+        echo ReportsPage::groupTabs('cancelamentos', $_GET, $tabState);
+
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'cancelamentos'] + ReportsPage::periodParams($period),
+            ReportsPage::wideField('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Nome ou ID do cliente'])),
+            ReportsPage::url('cancelamentos', [], ReportsPage::periodParams($period)),
             'Filtros dos cancelamentos'
         );
 
@@ -636,19 +663,17 @@ final class ReportsController
             'data_final' => $dataFinal,
             'cliente' => $cliente,
         ];
-        $count = count($rows);
-        echo ReportView::tableCard(
+        echo ReportsPage::tableCard(
+            'Cancelamentos',
+            ReportsPage::count($count, $count >= 200),
+            $count > 0 ? 'cancelada' : '',
+            $this->postButton('relatoriosExport', 'Exportar CSV', $exportParams, 'nfse-btn')
+            . $this->postButton('relatoriosExportZip', 'Baixar XMLs (ZIP)', $exportParams, 'nfse-btn'),
             ['Emissão', 'Cancelamento', ['NFS-e', 'nfse-num'], 'Fatura', 'Cliente', ['Valor', 'nfse-num']],
             $rowsHtml,
-            'Nenhum cancelamento encontrado para os critérios selecionados.',
-            '',
-            '',
-            Ui::tableFooter(
-                $count > 0 ? 'Exibindo <b>' . $count . '</b> cancelamentos (até 200 mais recentes)' : 'Nenhum resultado',
-                $this->postButton('relatoriosExport', 'Exportar CSV', $exportParams)
-                . $this->postButton('relatoriosExportZip', 'Baixar XMLs ZIP', $exportParams)
-            ),
-            'nfse-rel-secao'
+            ['Nenhum cancelamento encontrado para os critérios selecionados.'],
+            ReportsPage::footer($count > 0 ? 'Exibindo <b>' . $count . '</b> cancelamentos (até 200 mais recentes)' : 'Nenhum resultado'),
+            'nfse-rel-cancelamentos'
         );
     }
 

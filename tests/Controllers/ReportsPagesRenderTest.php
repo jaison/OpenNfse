@@ -1,0 +1,138 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenNfse\Tests\Controllers;
+
+use OpenNfse\Controllers\ReportsController;
+use OpenNfse\Tests\Views\ReportsPageTest;
+use OpenNfse\Views\ReportsNav;
+use OpenNfse\Views\ReportsPage;
+use PHPUnit\Framework\TestCase;
+use WHMCS\Database\Capsule;
+
+/**
+ * As 6 páginas internas de Relatórios desenhadas com o stub do Capsule: cabeçalho, abas internas e card
+ * de filtros padronizados, links sem ação nem paginação e os itens novos de cada página.
+ */
+final class ReportsPagesRenderTest extends TestCase
+{
+    private const PAGES_DONE = ['notas'];
+
+    protected function setUp(): void
+    {
+        Capsule::reset();
+        $_GET = $_REQUEST = $_POST = [];
+    }
+
+    protected function tearDown(): void
+    {
+        Capsule::reset();
+        $_GET = $_REQUEST = $_POST = [];
+    }
+
+    /** @param array<string, string> $query */
+    public static function render(string $tab, array $query = []): string
+    {
+        $_GET = $_REQUEST = ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => $tab] + $query;
+        $method = ReportsController::TAB_METHODS[$tab];
+        ob_start();
+        try {
+            (new ReportsController())->{$method}(true);
+        } finally {
+            $html = (string) ob_get_clean();
+        }
+
+        return $html;
+    }
+
+    /** @return array<string, array{0: string, 1: string}> aba => [aba, página] */
+    public static function tabs(): array
+    {
+        $out = [];
+        foreach (ReportsNav::GROUPS as $page => $group) {
+            if (!in_array($page, self::PAGES_DONE, true)) {
+                continue;
+            }
+            foreach (array_keys($group['tabs']) as $tab) {
+                $out[$tab] = [$tab, $page];
+            }
+        }
+
+        return $out;
+    }
+
+    /** @dataProvider tabs */
+    public function testCabecalhoAbasEFiltrosPadronizados(string $tab, string $page): void
+    {
+        $html = self::render($tab);
+
+        $this->assertSame(1, substr_count($html, '<div class="nfse-relpage__head">'), 'cabeçalho');
+        $this->assertStringContainsString('<h2 class="nfse-relpage__title" id="nfse-rel-secao">' . htmlspecialchars(ReportsPage::PAGES[$page]['title'], ENT_QUOTES, 'UTF-8') . '</h2>', $html);
+        $this->assertStringContainsString('<div class="nfse-relpage__period">', $html);
+        $this->assertSame(1, substr_count($html, '<nav class="nfse-card nfse-reltabs"'), 'abas internas');
+        $this->assertGreaterThanOrEqual(2, substr_count($html, 'class="nfse-reltabs__item"'));
+        $this->assertSame(1, substr_count($html, '<section class="nfse-card nfse-filterbar nfse-relfilter"'), 'card de filtros');
+        $this->assertStringContainsString('>Limpar</a>', $html);
+        // A ordem é sempre cabeçalho, abas, filtros.
+        $this->assertLessThan(strpos($html, 'nfse-reltabs'), strpos($html, 'nfse-relpage__head'));
+        $this->assertLessThan(strpos($html, 'nfse-relfilter'), strpos($html, 'nfse-reltabs'));
+    }
+
+    /** @dataProvider tabs */
+    public function testAbasInternasDasAbasAgrupadasApontamParaAsOriginais(string $tab, string $page): void
+    {
+        $tabs = array_keys(ReportsNav::GROUPS[$page]['tabs']);
+        if (count($tabs) < 2) {
+            $this->assertCount(1, $tabs);
+            return;
+        }
+        $html = self::render($tab, ['data_inicial' => '2026-11-01', 'data_final' => '2026-11-30', 'mes' => '2026-11']);
+        preg_match('/<nav class="nfse-card nfse-reltabs".*?<\/nav>/s', $html, $m);
+        $hrefs = ReportsPageTest::hrefs($m[0]);
+
+        $this->assertSame($tabs, array_map(static fn (string $h): string => ReportsPageTest::queryOf($h)['tab'], $hrefs));
+        $this->assertMatchesRegularExpression('/tab=' . $tab . '[^"]*" aria-current="page"/', $m[0]);
+    }
+
+    /** @dataProvider tabs */
+    public function testNenhumLinkLevaAcaoNemPaginacao(string $tab): void
+    {
+        $html = self::render($tab, [
+            'mes' => '2026-11', 'run_id' => '42', 'page' => '2', 'per_page' => '100', 'dps_page' => '2', 'gap_page' => '3',
+            'sync_nsu' => '1', 'token' => 'abc',
+        ]);
+
+        foreach (ReportsPageTest::hrefs($html) as $href) {
+            if (!str_contains($href, 'action=relatorios')) {
+                continue;
+            }
+            $query = ReportsPageTest::queryOf($href);
+            if (isset($query['page']) || isset($query['dps_page']) || isset($query['gap_page'])) {
+                // Só a paginação da própria tabela leva a página.
+                $this->assertSame($tab, $query['tab'], $href);
+                continue;
+            }
+            foreach (['start_auditoria', 'sync_nsu', 'run_id', 'ajax', 'dps_audit_action', 'token'] as $key) {
+                $this->assertArrayNotHasKey($key, $query, $tab . ': ' . $href);
+            }
+        }
+    }
+
+    public function testNotasPeriodoEExportacoes(): void
+    {
+        $html = self::render('emitidas', ['status' => 'EMITIDA']);
+
+        $this->assertStringContainsString('aria-current="true">Mês atual</a>', $html);
+        $this->assertStringNotContainsString('Todas as datas', $html);
+        $this->assertStringContainsString('<details class="nfse-relmore" open><summary class="nfse-relmore__toggle">Mais filtros: Status</summary>', $html);
+        $this->assertStringContainsString('<input type="hidden" name="action" value="relatoriosExport" />', $html);
+        $this->assertStringContainsString('>Baixar XMLs do período (ZIP)</button>', $html);
+        $this->assertSame(3, substr_count($html, '<input type="hidden" name="zip_layout" value="competencia" />'));
+        $this->assertStringContainsString('<select name="per_page"', $html);
+
+        $cancel = self::render('cancelamentos');
+        $this->assertStringContainsString('aria-current="true">Todas as datas</a>', $cancel);
+        $this->assertStringContainsString('>Baixar XMLs (ZIP)</button>', $cancel);
+    }
+}
