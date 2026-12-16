@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenNfse\Tests\Controllers;
 
 use OpenNfse\Controllers\ReportsController;
+use OpenNfse\Repositories\LogRepository;
 use OpenNfse\Repositories\ReportRepository;
 use OpenNfse\Tests\Views\ReportsPageTest;
 use OpenNfse\Views\ReportsNav;
@@ -18,8 +19,6 @@ use WHMCS\Database\Capsule;
  */
 final class ReportsPagesRenderTest extends TestCase
 {
-    private const PAGES_DONE = ['notas', 'falhas', 'fatura_nfse', 'historico', 'integridade'];
-
     protected function setUp(): void
     {
         Capsule::reset();
@@ -52,9 +51,6 @@ final class ReportsPagesRenderTest extends TestCase
     {
         $out = [];
         foreach (ReportsNav::GROUPS as $page => $group) {
-            if (!in_array($page, self::PAGES_DONE, true)) {
-                continue;
-            }
             foreach (array_keys($group['tabs']) as $tab) {
                 $out[$tab] = [$tab, $page];
             }
@@ -272,6 +268,89 @@ final class ReportsPagesRenderTest extends TestCase
         $this->assertStringNotContainsString('dps_audit_action', $html);
         $this->assertStringContainsString('id="dps-audit-progress-bar"', $html);
         $this->assertStringContainsString('<div class="nfse-relpage__eyebrow">DPS × API · execução #14 (02/12)</div>', $html);
+    }
+
+    public function testLogsAgrupaTiposEContaErros(): void
+    {
+        Capsule::$rows['mod_opennfse_logs'] = [
+            (object) ['tipo' => 'ALERTA_RESUMO', 'total' => 3],
+            (object) ['tipo' => 'CANCELAMENTO_OK', 'total' => 1],
+            (object) ['tipo' => 'DANFSE_PDF_ERROR', 'total' => 1],
+            (object) ['tipo' => 'EMISSAO_OK', 'total' => 5],
+            (object) ['tipo' => 'QUEUE_ERROR', 'total' => 2],
+        ];
+        Capsule::$rows['mod_opennfse_logs as l'] = [
+            (object) ['id' => 812, 'tipo' => 'QUEUE_ERROR', 'created_at' => '2026-12-15 14:03:00', 'invoiceid' => 1201],
+        ];
+        $html = self::render('logs', ['grupo' => 'fila', 'page' => '3']);
+
+        preg_match('/<nav class="nfse-card nfse-reltabs".*?<\/nav>/s', $html, $m);
+        $queries = array_map([ReportsPageTest::class, 'queryOf'], ReportsPageTest::hrefs($m[0]));
+        $this->assertSame(['', 'emissao', 'cancelamento', 'email_pdf', 'fila'], array_map(static fn (array $q): string => $q['grupo'] ?? '', $queries));
+        foreach ($queries as $q) {
+            $this->assertSame('logs', $q['tab']);
+            $this->assertArrayNotHasKey('page', $q);
+        }
+        $badges = [];
+        preg_match_all('/<span class="nfse-reltabs__label">([^<]+)<\/span><span class="nfse-badge[^"]*">(\d+)<\/span>/', $m[0], $b, PREG_SET_ORDER);
+        foreach ($b as $x) {
+            $badges[$x[1]] = (int) $x[2];
+        }
+        $this->assertSame(['Todos' => 12, 'Emissão' => 5, 'Cancelamento' => 1, 'E-mail e PDF' => 1, 'Fila' => 2], $badges);
+        $this->assertMatchesRegularExpression('/grupo=fila" aria-current="page"/', $m[0]);
+        $this->assertStringContainsString('<input type="hidden" name="grupo" value="fila" />', $html);
+        $this->assertStringContainsString('<summary', $html);
+        $this->assertStringContainsString('name="tipo"', $html);
+        // Registros de erro: QUEUE_ERROR + DANFSE_PDF_ERROR.
+        $this->assertMatchesRegularExpression('/Registros de erro<\/div><div class="nfse-relkpi__value nfse-relkpi__value--danger">3</', $html);
+        $this->assertStringContainsString('#812 · fatura #1201 · QUEUE_ERROR', $html);
+        $this->assertStringContainsString('aria-current="true">Todas as datas</a>', $html);
+        $this->assertStringContainsString('Exibindo <b>1–1</b> de <b>1</b> logs', $html);
+
+        // Com tipo exato, as contagens dos grupos não batem com a lista e somem.
+        $tipo = self::render('logs', ['tipo' => 'QUEUE_ERROR']);
+        preg_match('/<nav class="nfse-card nfse-reltabs".*?<\/nav>/s', $tipo, $m);
+        $this->assertStringNotContainsString('nfse-badge', $m[0]);
+    }
+
+    public function testGruposDeLogsPorPrefixo(): void
+    {
+        $this->assertSame('emissao', LogRepository::groupOf('DPS_ID_RESERVADO'));
+        $this->assertSame('emissao', LogRepository::groupOf('REEMISSAO_OK'));
+        $this->assertSame('emissao', LogRepository::groupOf('CONSULTA_CHAVE'));
+        $this->assertSame('cancelamento', LogRepository::groupOf('CANCELAMENTO_ERRO'));
+        $this->assertSame('email_pdf', LogRepository::groupOf('EMAIL_ENVIADO'));
+        $this->assertSame('email_pdf', LogRepository::groupOf('DANFSE_PDF_ERROR'));
+        $this->assertSame('fila', LogRepository::groupOf('QUEUE_ERROR'));
+        $this->assertSame('', LogRepository::groupOf('NFSE_ALERTA_ERRO'));
+        $this->assertTrue(LogRepository::isErrorType('NFSE_ALERTA_ERRO'));
+        $this->assertFalse(LogRepository::isErrorType('ERRORS_SEEN'));
+        $this->assertSame('', ReportsController::logsGrupo('inexistente'));
+
+        $q = new class {
+            /** @var array<int, array{0: string, 1: string, 2: string}> */
+            public array $likes = [];
+
+            public function where(...$a): self
+            {
+                if ($a[0] instanceof \Closure) {
+                    $a[0]($this);
+                } else {
+                    $this->likes[] = $a;
+                }
+
+                return $this;
+            }
+
+            public function orWhere(...$a): self
+            {
+                $this->likes[] = $a;
+
+                return $this;
+            }
+        };
+        LogRepository::applyGroupFilter($q, 'email_pdf');
+        $this->assertSame([['l.tipo', 'like', 'EMAIL\\_%'], ['l.tipo', 'like', 'DANFSE\\_%']], $q->likes);
     }
 
     public function testFalhaTipo(): void

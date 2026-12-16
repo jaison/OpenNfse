@@ -229,8 +229,9 @@ final class AdminNavTest extends TestCase
 
     public function testRenderTabsNeverBreaksWhenTheQueueQueryFails(): void
     {
-        // O stub do Capsule não tem raw()/groupBy(): a consulta da fila falha, e a barra sai sem o estado.
+        // A consulta da fila (get()) falha, e a barra sai sem o estado.
         Capsule::$rows['mod_opennfse_config'] = [(object) ['id' => 1, 'cron_last_run_at' => '', 'cron_last_source' => '']];
+        Capsule::$getError = new \RuntimeException('falha simulada da consulta da fila');
         $controller = new class () {
             use AdminHelpersTrait;
         };

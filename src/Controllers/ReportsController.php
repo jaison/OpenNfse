@@ -204,9 +204,6 @@ final class ReportsController
         'logs' => 'showRelatorioLogs',
     ];
 
-    /** Abas que ainda usam o cabeçalho antigo (as demais desenham o cabeçalho de ReportsPage). */
-    private const LEGACY_HEADER_TABS = ['logs'];
-
     /** Aba pedida na URL; ausente ou desconhecida abre o resumo. */
     public static function resolveTab(mixed $tab): string
     {
@@ -236,14 +233,9 @@ final class ReportsController
             return;
         }
 
-        $activeMeta = self::TAB_META[$active];
-
         echo '<div class="nfse-ui nfse-page">';
         echo ReportsNav::render($active, $_GET, $this->subnavPills());
         echo '<div class="nfse-rel-content">';
-        if (in_array($active, self::LEGACY_HEADER_TABS, true)) {
-            echo Ui::sectionHeader((string) $activeMeta['label'], (string) $activeMeta['summary'], '', 'nfse-rel-secao');
-        }
 
         $method = self::TAB_METHODS[$active];
         $this->{$method}(true);
@@ -1950,68 +1942,55 @@ final class ReportsController
             $this->redirectRelatorios('logs');
         }
 
+        $today = date('Y-m-d');
+        // Logs abrem em "Todas as datas", como antes; o período só filtra quando escolhido.
+        $period = ReportsPage::rangePeriod($_REQUEST, $today, 'todas');
+        $dataInicial = $period['start'];
+        $dataFinal = $period['end'];
         $invoiceFilter = trim((string) ($_REQUEST['invoiceid'] ?? ''));
         $tipoFilter = trim((string) ($_REQUEST['tipo'] ?? ''));
-        $dataInicial = trim((string) ($_REQUEST['data_inicial'] ?? ''));
-        $dataFinal = trim((string) ($_REQUEST['data_final'] ?? ''));
+        $grupo = self::logsGrupo($_REQUEST['grupo'] ?? '');
         $qFilter = trim((string) ($_REQUEST['q'] ?? ''));
         $page = (int) ($_REQUEST['page'] ?? 1);
         if ($page < 1) {
             $page = 1;
         }
         $perPage = 50;
-        $offset = ($page - 1) * $perPage;
 
-        $buildQuery = static function () use ($invoiceFilter, $tipoFilter, $dataInicial, $dataFinal, $qFilter) {
-            $q = Capsule::table('mod_opennfse_logs as l')
-                ->leftJoin('mod_opennfse_notas as n', 'n.id', '=', 'l.nota_id');
-
-            if ($invoiceFilter !== '' && ctype_digit($invoiceFilter)) {
-                $invoiceId = (int) $invoiceFilter;
-                $q->where(static function ($w) use ($invoiceId) {
-                    $w->where('n.invoiceid', $invoiceId)
-                        ->orWhere('l.request', 'like', '%"invoiceid":' . $invoiceId . '%')
-                        ->orWhere('l.request', 'like', '%"invoiceid": ' . $invoiceId . '%')
-                        ->orWhere('l.response', 'like', '%"invoiceid":' . $invoiceId . '%')
-                        ->orWhere('l.response', 'like', '%"invoiceid": ' . $invoiceId . '%');
-                });
-            }
-
-            if ($tipoFilter !== '') {
-                $q->where('l.tipo', $tipoFilter);
-            }
-
-            if ($dataInicial !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataInicial)) {
-                $q->where('l.created_at', '>=', $dataInicial . ' 00:00:00');
-            }
-            if ($dataFinal !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataFinal)) {
-                $q->where('l.created_at', '<=', $dataFinal . ' 23:59:59');
-            }
-
-            if ($qFilter !== '') {
-                $q->where(static function ($w) use ($qFilter) {
-                    $w->where('l.request', 'like', '%' . $qFilter . '%')
-                        ->orWhere('l.response', 'like', '%' . $qFilter . '%');
-                });
-            }
-
-            return $q;
+        $buildQuery = static function () use ($invoiceFilter, $tipoFilter, $grupo, $dataInicial, $dataFinal, $qFilter) {
+            return self::logsQuery($invoiceFilter, $tipoFilter, $grupo, $dataInicial, $dataFinal, $qFilter);
         };
 
-        $tipoOptions = [];
+        // Contagem por tipo: no período, pela faixa de ids (chave primária, como periodSummary); em
+        // "Todas as datas", um GROUP BY tipo que substitui o DISTINCT tipo que a tela já fazia.
+        $logRepo = new LogRepository();
+        $idRange = null;
+        $typeCounts = [];
+        $latest = null;
         try {
-            $tipoRows = Capsule::table('mod_opennfse_logs')->select('tipo')->distinct()->orderBy('tipo', 'asc')->limit(200)->get();
-            foreach ($tipoRows as $r) {
-                $t = trim((string) ($r->tipo ?? ''));
-                if ($t !== '') {
-                    $tipoOptions[] = $t;
-                }
+            if ($period['key'] !== 'todas') {
+                $idRange = $logRepo->periodIdRange($dataInicial !== '' ? $dataInicial : '1970-01-01', $dataFinal !== '' ? $dataFinal : $today);
+            }
+            $typeCounts = $logRepo->countByType($idRange);
+            if ($idRange === null) {
+                $latest = $logRepo->latest();
+            } elseif ($idRange[1] > 0 && $idRange[0] < $idRange[1]) {
+                $latest = $logRepo->latest($idRange[1]);
             }
         } catch (\Throwable $e) {
-            $tipoOptions = [];
+            $typeCounts = [];
+        }
+        $tipoOptions = array_keys($typeCounts);
+        if ($tipoFilter !== '' && !in_array($tipoFilter, $tipoOptions, true)) {
+            $tipoOptions[] = $tipoFilter;
         }
 
         $total = (int) $buildQuery()->count('l.id');
+        $totalPages = max(1, (int) ceil($total / $perPage));
+        if ($page > $totalPages) {
+            $page = $totalPages;
+        }
+        $offset = ($page - 1) * $perPage;
         $rows = $buildQuery()
             ->select([
                 'l.id',
@@ -2027,20 +2006,64 @@ final class ReportsController
             ->limit($perPage)
             ->get();
 
+        $keep = ['grupo' => $grupo, 'invoiceid' => $invoiceFilter, 'tipo' => $tipoFilter, 'q' => $qFilter];
+        echo ReportsPage::header('logs', ReportsPage::rangePicker('logs', $period, array_keys(ReportsPage::RANGE_OPTIONS), $keep, $today));
+
+        // Contagens por grupo saem da contagem por tipo; com fatura, tipo ou busca, elas não batem com a lista e somem.
+        $showCounts = $invoiceFilter === '' && $tipoFilter === '' && $qFilter === '';
+        $groupCounts = ['' => array_sum($typeCounts)];
+        $errorCount = 0;
+        foreach ($typeCounts as $tipo => $n) {
+            $key = LogRepository::groupOf($tipo);
+            if ($key !== '') {
+                $groupCounts[$key] = ($groupCounts[$key] ?? 0) + $n;
+            }
+            if (LogRepository::isErrorType($tipo)) {
+                $errorCount += $n;
+            }
+        }
+        $groups = ['' => ['label' => 'Todos', 'desc' => 'Todos os tipos']] + LogRepository::GROUPS;
+        $items = [];
+        foreach ($groups as $key => $group) {
+            $n = (int) ($groupCounts[$key] ?? 0);
+            $items[] = [
+                'label' => $group['label'],
+                'desc' => $group['desc'],
+                'href' => ReportsPage::url('logs', $_GET, ['grupo' => $key, 'invoiceid' => $invoiceFilter, 'q' => $qFilter]),
+                'current' => $key === $grupo,
+                'count' => $showCounts ? ReportsPage::count($n) : '',
+                'tone' => 'neutro',
+            ];
+        }
+        echo ReportsPage::tabs($items, 'Grupos de tipo');
+
         $tipoSelect = ['' => 'Todos os tipos'];
         foreach ($tipoOptions as $t) {
             $tipoSelect[$t] = $t;
         }
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'logs']],
-            Ui::field('Data inicial', Ui::input('data_inicial', $dataInicial, 'date'))
-            . Ui::field('Data final', Ui::input('data_final', $dataFinal, 'date'))
-            . Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'ID da fatura'], 'nfse-input--w-sm'))
-            . Ui::field('Tipo', Ui::select('tipo', $tipoSelect, $tipoFilter, [], 'nfse-input--w-md'))
-            . Ui::field('Buscar em request/response', Ui::input('q', $qFilter, 'text', ['placeholder' => 'Texto no request ou response'], 'nfse-input--w-lg')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=logs']),
-            'Filtros dos logs'
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'logs', 'grupo' => $grupo] + ReportsPage::periodParams($period),
+            Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'ID da fatura'], 'nfse-input--w-sm'))
+            . ReportsPage::wideField('Buscar em request/response', Ui::input('q', $qFilter, 'text', ['placeholder' => 'Texto no request ou response'])),
+            ReportsPage::url('logs', [], ReportsPage::periodParams($period) + ['grupo' => $grupo]),
+            'Filtros dos logs',
+            Ui::field('Tipo exato', Ui::select('tipo', $tipoSelect, $tipoFilter, [], 'nfse-input--w-md')),
+            'Tipo exato',
+            $tipoFilter !== ''
         );
+
+        $latestValue = '-';
+        $latestSub = '';
+        if (is_array($latest) && $latest['id'] > 0) {
+            $latestValue = $this->formatDate($latest['created_at'], 'd/m H:i');
+            $latestSub = '#' . $latest['id'] . ($latest['invoiceid'] > 0 ? ' · fatura #' . $latest['invoiceid'] : '') . ' · ' . $latest['tipo'];
+        }
+        $totalPeriod = (int) $groupCounts[''];
+        echo ReportsPage::kpis([['items' => [
+            ['label' => $period['key'] === 'todas' ? 'Registros' : 'Registros no período', 'value' => $totalPeriod, 'sub' => 'todos os tipos'],
+            ['label' => 'Registros de erro', 'value' => $errorCount, 'sub' => 'tipos terminados em _ERROR ou _ERRO', 'tone' => $errorCount > 0 ? 'danger' : ''],
+            ['label' => 'Último registro', 'value' => $latestValue, 'sub' => $latestSub],
+        ]]]);
 
         $extractInvoiceId = static function (?string $json): ?int {
             $json = (string) $json;
@@ -2078,7 +2101,7 @@ final class ReportsController
             $rowsHtml .= '<tr>'
                 . '<td class="nfse-num">' . $id . '</td>'
                 . '<td class="nfse-nowrap">' . Ui::h($created) . '</td>'
-                . '<td class="nfse-break">' . Ui::h($tipo) . '</td>'
+                . '<td class="nfse-break">' . (LogRepository::isErrorType($tipo) ? Ui::badge($tipo, 'erro') : '<span class="nfse-mono">' . Ui::h($tipo) . '</span>') . '</td>'
                 . '<td>' . ReportView::invoiceLink($invoiceId) . '</td>'
                 . '<td>' . $preview($req, 'Request do log ' . $id) . '</td>'
                 . '<td>' . $preview($resp, 'Response do log ' . $id) . '</td>'
@@ -2086,51 +2109,84 @@ final class ReportsController
                 . '</tr>';
         }
 
-        $totalPages = (int) ceil($total / $perPage);
-        if ($totalPages < 1) {
-            $totalPages = 1;
-        }
-        if ($page > $totalPages) {
-            $page = $totalPages;
-        }
-
         $baseParams = [
             'module' => 'OpenNfse',
             'action' => 'relatorios',
             'tab' => 'logs',
+            'grupo' => $grupo,
             'invoiceid' => $invoiceFilter,
             'tipo' => $tipoFilter,
-            'data_inicial' => $dataInicial,
-            'data_final' => $dataFinal,
             'q' => $qFilter,
-        ];
+        ] + ReportsPage::periodParams($period);
         $firstItem = $total > 0 ? ($offset + 1) : 0;
         $lastItem = min($offset + count($rows), $total);
-        echo ReportView::tableCard(
+        echo ReportsPage::tableCard(
+            $grupo !== '' ? 'Registros · ' . LogRepository::GROUPS[$grupo]['label'] : 'Registros',
+            ReportsPage::count($total),
+            '',
+            $this->postButton('relatoriosExport', 'Exportar CSV', [
+                'tab' => 'logs',
+                'data_inicial' => $dataInicial,
+                'data_final' => $dataFinal,
+                'grupo' => $grupo,
+                'invoiceid' => $invoiceFilter,
+                'tipo' => $tipoFilter,
+                'q' => $qFilter,
+            ], 'nfse-btn'),
             [['ID', 'nfse-num'], 'Data', 'Tipo', 'Fatura', 'Request', 'Response', ''],
             $rowsHtml,
-            'Nenhum log encontrado para os critérios selecionados.',
-            '',
-            '',
-            $this->pagedFooter(
-                $firstItem,
-                $lastItem,
-                $total,
-                'logs',
-                $baseParams,
-                $page,
-                $totalPages,
-                $this->postButton('relatoriosExport', 'Exportar CSV', [
-                    'tab' => 'logs',
-                    'data_inicial' => $dataInicial,
-                    'data_final' => $dataFinal,
-                    'invoiceid' => $invoiceFilter,
-                    'tipo' => $tipoFilter,
-                    'q' => $qFilter,
-                ])
-            ),
-            'nfse-rel-secao'
+            ['Nenhum log encontrado para os critérios selecionados.'],
+            ReportsPage::footer(Ui::rangeText($firstItem, $lastItem, $total, 'logs') . ' (50 por página)', '', Ui::pager($baseParams, $page, $totalPages)),
+            'nfse-rel-logs'
         );
+    }
+
+    /** Grupo de tipo pedido na tela de Logs (chave de LogRepository::GROUPS) ou '' (todos). */
+    public static function logsGrupo(mixed $value): string
+    {
+        $value = is_scalar($value) ? trim((string) $value) : '';
+
+        return isset(LogRepository::GROUPS[$value]) ? $value : '';
+    }
+
+    /**
+     * Consulta da lista e do CSV de Logs, com os mesmos filtros.
+     *
+     * @return mixed query builder
+     */
+    private static function logsQuery(string $invoiceFilter, string $tipoFilter, string $grupo, string $dataInicial, string $dataFinal, string $qFilter)
+    {
+        $q = Capsule::table('mod_opennfse_logs as l')
+            ->leftJoin('mod_opennfse_notas as n', 'n.id', '=', 'l.nota_id');
+
+        if ($invoiceFilter !== '' && ctype_digit($invoiceFilter)) {
+            $invoiceId = (int) $invoiceFilter;
+            $q->where(static function ($w) use ($invoiceId) {
+                $w->where('n.invoiceid', $invoiceId)
+                    ->orWhere('l.request', 'like', '%"invoiceid":' . $invoiceId . '%')
+                    ->orWhere('l.request', 'like', '%"invoiceid": ' . $invoiceId . '%')
+                    ->orWhere('l.response', 'like', '%"invoiceid":' . $invoiceId . '%')
+                    ->orWhere('l.response', 'like', '%"invoiceid": ' . $invoiceId . '%');
+            });
+        }
+        if ($tipoFilter !== '') {
+            $q->where('l.tipo', $tipoFilter);
+        }
+        LogRepository::applyGroupFilter($q, $grupo);
+        if ($dataInicial !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataInicial)) {
+            $q->where('l.created_at', '>=', $dataInicial . ' 00:00:00');
+        }
+        if ($dataFinal !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataFinal)) {
+            $q->where('l.created_at', '<=', $dataFinal . ' 23:59:59');
+        }
+        if ($qFilter !== '') {
+            $q->where(static function ($w) use ($qFilter) {
+                $w->where('l.request', 'like', '%' . $qFilter . '%')
+                    ->orWhere('l.response', 'like', '%' . $qFilter . '%');
+            });
+        }
+
+        return $q;
     }
 
 
@@ -2247,40 +2303,14 @@ final class ReportsController
         }
 
         if ($tab === 'logs') {
-            $invoiceFilter = trim((string) ($_REQUEST['invoiceid'] ?? ''));
-            $tipoFilter = trim((string) ($_REQUEST['tipo'] ?? ''));
-            $dataInicial = trim((string) ($_REQUEST['data_inicial'] ?? ''));
-            $dataFinal = trim((string) ($_REQUEST['data_final'] ?? ''));
-            $qFilter = trim((string) ($_REQUEST['q'] ?? ''));
-
-            $q = Capsule::table('mod_opennfse_logs as l')
-                ->leftJoin('mod_opennfse_notas as n', 'n.id', '=', 'l.nota_id');
-
-            if ($invoiceFilter !== '' && ctype_digit($invoiceFilter)) {
-                $invoiceId = (int) $invoiceFilter;
-                $q->where(static function ($w) use ($invoiceId) {
-                    $w->where('n.invoiceid', $invoiceId)
-                        ->orWhere('l.request', 'like', '%"invoiceid":' . $invoiceId . '%')
-                        ->orWhere('l.request', 'like', '%"invoiceid": ' . $invoiceId . '%')
-                        ->orWhere('l.response', 'like', '%"invoiceid":' . $invoiceId . '%')
-                        ->orWhere('l.response', 'like', '%"invoiceid": ' . $invoiceId . '%');
-                });
-            }
-            if ($tipoFilter !== '') {
-                $q->where('l.tipo', $tipoFilter);
-            }
-            if ($dataInicial !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataInicial)) {
-                $q->where('l.created_at', '>=', $dataInicial . ' 00:00:00');
-            }
-            if ($dataFinal !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataFinal)) {
-                $q->where('l.created_at', '<=', $dataFinal . ' 23:59:59');
-            }
-            if ($qFilter !== '') {
-                $q->where(static function ($w) use ($qFilter) {
-                    $w->where('l.request', 'like', '%' . $qFilter . '%')
-                        ->orWhere('l.response', 'like', '%' . $qFilter . '%');
-                });
-            }
+            $q = self::logsQuery(
+                trim((string) ($_REQUEST['invoiceid'] ?? '')),
+                trim((string) ($_REQUEST['tipo'] ?? '')),
+                self::logsGrupo($_REQUEST['grupo'] ?? ''),
+                trim((string) ($_REQUEST['data_inicial'] ?? '')),
+                trim((string) ($_REQUEST['data_final'] ?? '')),
+                trim((string) ($_REQUEST['q'] ?? ''))
+            );
 
             $rows = $q->select(['l.id', 'l.tipo', 'l.created_at', 'n.invoiceid as invoiceid', 'l.request', 'l.response'])
                 ->orderBy('l.id', 'desc')

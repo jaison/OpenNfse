@@ -180,6 +180,11 @@ final class CapsuleQueryStub
         return $this;
     }
 
+    public function groupBy(...$args): self
+    {
+        return $this;
+    }
+
     public function orderByRaw(...$args): self
     {
         return $this;
