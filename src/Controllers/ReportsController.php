@@ -262,7 +262,7 @@ final class ReportsController
         $period = ReportsSummaryService::resolvePeriod($_GET, $today);
 
         try {
-            $data = (new ReportsSummaryService($source))->build($period);
+            $data = (new ReportsSummaryService($source))->build($period, $today);
         } catch (\Throwable $e) {
             echo '<div class="nfse-ui nfse-page">'
                 . ReportsNav::render(self::RESUMO_TAB, [])
@@ -396,15 +396,7 @@ final class ReportsController
                 $chips .= $this->postButton(
                     'relatoriosExportZip',
                     (string) ($preset['label'] ?? ''),
-                    [
-                        'tab' => 'emitidas',
-                        'invoiceid' => $invoiceFilter,
-                        'data_inicial' => (string) ($preset['data_inicial'] ?? ''),
-                        'data_final' => (string) ($preset['data_final'] ?? ''),
-                        'status' => 'EMITIDA,CANCELADA',
-                        'cliente' => '',
-                        'zip_layout' => 'competencia',
-                    ],
+                    self::competenciaZipParams((string) ($preset['data_inicial'] ?? ''), (string) ($preset['data_final'] ?? ''), $invoiceFilter),
                     'nfse-chip'
                 );
             }
@@ -2606,6 +2598,17 @@ final class ReportsController
 
     private function buildRecentCompetenciaZipPresets(): array
     {
+        return self::recentCompetenciaPresets();
+    }
+
+    /**
+     * Os 3 últimos meses fechados antes do mês de $today (padrão: hoje), do mais antigo ao mais recente:
+     * label, data_inicial e data_final. Usado nos atalhos da aba Emitidas e no Fechamento contábil.
+     *
+     * @return array<int, array{label: string, data_inicial: string, data_final: string}>
+     */
+    public static function recentCompetenciaPresets(?string $today = null): array
+    {
         $presets = [];
         $monthNames = [
             1 => 'Janeiro',
@@ -2623,7 +2626,9 @@ final class ReportsController
         ];
 
         try {
-            $base = new \DateTimeImmutable('first day of this month');
+            $base = $today === null
+                ? new \DateTimeImmutable('first day of this month')
+                : (new \DateTimeImmutable($today))->modify('first day of this month');
             for ($offset = 3; $offset >= 1; $offset--) {
                 $monthStart = $base->modify('-' . $offset . ' month');
                 if (!$monthStart instanceof \DateTimeImmutable) {
@@ -2693,11 +2698,35 @@ final class ReportsController
 
     private function buildCompetenciaZipFilename(string $dataInicial): string
     {
-        $competencia = $this->extractCompetenciaMonthToken($dataInicial);
-        return 'nfse_xml_' . $competencia . '.zip';
+        return self::competenciaZipFilename($dataInicial);
     }
 
-    private function extractCompetenciaMonthToken(string $dataInicial): string
+    /** Nome do ZIP por competência (nfse_xml_MMAAAA.zip), o mesmo do download. */
+    public static function competenciaZipFilename(string $dataInicial): string
+    {
+        return 'nfse_xml_' . self::extractCompetenciaMonthToken($dataInicial) . '.zip';
+    }
+
+    /**
+     * Parâmetros do POST relatoriosExportZip por competência: os mesmos dos atalhos da aba Emitidas e do
+     * card Fechamento contábil do resumo.
+     *
+     * @return array<string, string>
+     */
+    public static function competenciaZipParams(string $dataInicial, string $dataFinal, string $invoiceFilter = ''): array
+    {
+        return [
+            'tab' => 'emitidas',
+            'invoiceid' => $invoiceFilter,
+            'data_inicial' => $dataInicial,
+            'data_final' => $dataFinal,
+            'status' => 'EMITIDA,CANCELADA',
+            'cliente' => '',
+            'zip_layout' => 'competencia',
+        ];
+    }
+
+    private static function extractCompetenciaMonthToken(string $dataInicial): string
     {
         $dataInicial = trim($dataInicial);
         if (preg_match('/^(\d{4})-(\d{2})-\d{2}$/', $dataInicial, $matches)) {

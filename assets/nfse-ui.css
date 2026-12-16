@@ -903,3 +903,47 @@
   .nfse-resumo__grid { grid-template-columns: minmax(0, 1fr); }
   .nfse-resumo__boxes { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Resumo: faixa Fechamento contábil (último mês fechado e ZIP por competência) */
+.nfse-ui .nfse-fech { padding: 0; overflow: hidden; border-color: var(--accent); }
+.nfse-fech__top { display: flex; align-items: center; gap: var(--space-6); padding: var(--space-5) var(--space-6); }
+.nfse-fech__comp { display: flex; flex-direction: column; gap: 6px; flex: none; width: 250px; min-width: 0; padding-right: var(--space-6); border-right: 1px solid var(--divider); }
+.nfse-fech__head { display: flex; align-items: center; gap: var(--space-2); }
+.nfse-fech__head .nfse-resumo__icon { color: var(--accent); }
+.nfse-ui h3.nfse-fech__title { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--ink); }
+.nfse-fech__eyebrow { font-size: 11px; line-height: 14px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.nfse-fech__month { font-size: 24px; line-height: 30px; font-weight: 700; color: var(--ink); }
+.nfse-fech__status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.nfse-fech__range { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.nfse-fech__kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); flex: 1; min-width: 0; }
+.nfse-fech__kpi { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; padding: var(--space-3) 14px; border-radius: var(--radius-lg); background: var(--surface-subtle); }
+.nfse-fech__kpi--canceled { background: var(--badge-cancelada-bg); }
+.nfse-fech__kpilabel { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink-2); }
+.nfse-fech__kpivalue { font-size: 22px; line-height: 28px; font-weight: 700; color: var(--ink); }
+.nfse-fech__kpi--canceled .nfse-fech__kpivalue { color: var(--badge-cancelada-ink); }
+.nfse-fech__kpisub { font-size: 12px; line-height: 16px; color: var(--muted); }
+.nfse-fech__empty { grid-column: 1 / -1; padding: var(--space-4); border-radius: var(--radius-lg); background: var(--surface-subtle); font-size: 13px; line-height: 19px; color: var(--ink-2); }
+.nfse-fech__download { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); flex: none; width: 254px; padding-left: var(--space-6); border-left: 1px solid var(--divider); text-align: center; }
+.nfse-fech__download form.nfse-inline-form { display: flex; width: 100%; }
+.nfse-ui .nfse-fech__btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); width: 100%; min-height: 44px; font-size: 14px; white-space: nowrap; }
+.nfse-fech__btn .nfse-resumo__icon { color: inherit; }
+.nfse-fech__hint { font-size: 12px; line-height: 16px; color: var(--muted); }
+.nfse-ui code.nfse-fech__file { padding: 0; background: none; font-size: 12px; color: var(--ink-2); }
+.nfse-fech__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-6); border-top: 1px solid var(--divider); background: var(--surface-subtle); font-size: 12px; line-height: 16px; color: var(--muted); }
+.nfse-fech__others { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.nfse-ui button.nfse-fech__link { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; }
+.nfse-ui button.nfse-fech__link:hover { color: var(--accent-hover); text-decoration: underline; }
+.nfse-fech__link .nfse-resumo__icon { width: 14px; height: 14px; color: inherit; }
+.nfse-fech__note { display: flex; align-items: center; gap: 6px; }
+.nfse-fech__note .nfse-resumo__icon { width: 14px; height: 14px; color: var(--muted); }
+@container nfse-page (max-width: 1099px) {
+  .nfse-fech__top { flex-wrap: wrap; }
+  .nfse-fech__kpis { order: 3; flex-basis: 100%; }
+  .nfse-fech__download { margin-left: auto; }
+}
+@container nfse-page (max-width: 699px) {
+  .nfse-fech__top { flex-direction: column; align-items: stretch; gap: var(--space-4); padding: var(--space-4); }
+  .nfse-fech__comp, .nfse-fech__download { width: auto; padding: 0; border: 0; margin-left: 0; }
+  .nfse-fech__kpis { order: 0; grid-template-columns: minmax(0, 1fr); }
+  .nfse-fech__foot { padding: var(--space-3) var(--space-4); }
+}

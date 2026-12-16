@@ -37,7 +37,7 @@ interface ReportsSummarySource
     /**
      * Notas do período com a regra da aba emitidas (ReportRepository::summaryNotas).
      *
-     * @return array{emitidas: int, canceladas: int, valor_emitidas: float}
+     * @return array{emitidas: int, canceladas: int, valor_emitidas: float, valor_canceladas: float}
      */
     public function notasDoPeriodo(string $start, string $end): array;
 

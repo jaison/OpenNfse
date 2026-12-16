@@ -23,6 +23,8 @@ final class ReportsSummaryView
         'integridade' => '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"></path>',
         'logs' => '<path d="M4 17l6-5-6-5M12 19h8"></path>',
         'download' => '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path>',
+        'fechamento' => '<rect x="3" y="7" width="18" height="13" rx="2"></rect><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"></path>',
+        'info' => '<circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8v.5"></path>',
     ];
 
     /**
@@ -33,6 +35,9 @@ final class ReportsSummaryView
         $period = $data['period'];
         $html = '<div class="nfse-ui nfse-page nfse-resumo">';
         $html .= self::header($period, $today);
+        if (isset($data['fechamento'])) {
+            $html .= self::fechamentoCard($data['fechamento'], $token);
+        }
         $html .= '<div class="nfse-resumo__grid">';
         $html .= self::falhasCard($data['falhas']);
         $html .= self::faturaNfseCard($data['fatura_nfse'], $period);
@@ -376,6 +381,105 @@ final class ReportsSummaryView
             'preview' => $preview,
             'actions' => Ui::button('Ver logs', [], ['href' => self::tabUrl('logs', $period)]),
         ]);
+    }
+
+    /**
+     * Faixa Fechamento contábil: último mês fechado (fixo, não segue o período do resumo), os números da
+     * competência e o mesmo download de ZIP por competência da aba Emitidas.
+     *
+     * @param array<string, mixed> $card ReportsSummaryService::fechamentoCard()
+     */
+    private static function fechamentoCard(array $card, string $token): string
+    {
+        $month = (string) $card['month'];
+        $monthName = self::monthName($month);
+        $total = (int) $card['total'];
+        $canceladas = (int) $card['canceladas'];
+        $validas = (int) $card['validas'];
+
+        $html = '<section class="nfse-card nfse-fech" aria-labelledby="nfse-resumo-fechamento">';
+        $html .= '<div class="nfse-fech__top">';
+
+        $html .= '<div class="nfse-fech__comp">';
+        $html .= '<div class="nfse-fech__head">' . self::icon('fechamento') . '<h3 class="nfse-fech__title" id="nfse-resumo-fechamento">Fechamento contábil</h3></div>';
+        $html .= '<div class="nfse-fech__eyebrow">Competência do mês anterior</div>';
+        $html .= '<div class="nfse-fech__month">' . Ui::h(self::competenciaLabel($month)) . '</div>';
+        $html .= '<div class="nfse-fech__status">' . Ui::badge('Mês fechado', 'ok')
+            . '<span class="nfse-fech__range">' . Ui::h(self::shortDate((string) $card['start']) . ' a ' . self::shortDate((string) $card['end'], 'd/m/Y')) . '</span></div>';
+        $html .= '</div>';
+
+        $html .= '<div class="nfse-fech__kpis">';
+        if ($total > 0) {
+            $html .= self::kpi(
+                'Valor das notas emitidas',
+                self::money((float) $card['valor_emitidas']),
+                ($total === 1 ? '1 nota emitida' : self::int($total) . ' notas emitidas') . ' em ' . $monthName
+            );
+            $html .= self::kpi(
+                'Valor das notas canceladas',
+                self::money((float) $card['valor_canceladas']),
+                $canceladas === 1 ? '1 nota cancelada depois de emitida' : self::int($canceladas) . ' notas canceladas depois de emitidas',
+                $canceladas > 0
+            );
+            $html .= self::kpi(
+                'Quantidade de notas no ZIP',
+                $total === 1 ? '1 nota' : self::int($total) . ' notas',
+                ($validas === 1 ? '1 válida' : self::int($validas) . ' válidas') . ' e '
+                    . ($canceladas === 1 ? '1 cancelada' : self::int($canceladas) . ' canceladas')
+            );
+        } else {
+            $html .= '<div class="nfse-fech__empty">Nenhuma nota emitida em ' . Ui::h($monthName) . '. O ZIP sai sem XMLs.</div>';
+        }
+        $html .= '</div>';
+
+        $html .= '<div class="nfse-fech__download">';
+        $html .= self::zipForm((string) $card['start'], (string) $card['end'], 'Baixar ZIP de ' . $monthName, $token, 'nfse-btn nfse-btn--primary nfse-fech__btn');
+        $html .= '<div class="nfse-fech__hint">' . Ui::h(
+            'XMLs ' . ($total === 1 ? 'da nota' : 'das ' . self::int($total) . ' notas')
+            . ' e ' . ($canceladas === 1 ? 'do cancelamento' : 'dos ' . self::int($canceladas) . ' cancelamentos') . ', em pastas'
+        ) . '</div>';
+        $html .= '<code class="nfse-fech__file">' . Ui::h(ReportsController::competenciaZipFilename((string) $card['start'])) . '</code>';
+        $html .= '</div>';
+        $html .= '</div>';
+
+        $html .= '<div class="nfse-fech__foot">';
+        $outros = (array) $card['outros'];
+        if ($outros !== []) {
+            $html .= '<div class="nfse-fech__others"><span>Outros meses fechados:</span>';
+            foreach ($outros as $outro) {
+                $html .= self::zipForm((string) $outro['start'], (string) $outro['end'], self::competenciaLabel((string) $outro['month']), $token, 'nfse-fech__link');
+            }
+            $html .= '</div>';
+        }
+        $html .= '<div class="nfse-fech__note">' . self::icon('info') . '<span>Competência = mês da data de emissão da nota. Só XML, sem PDF.</span></div>';
+        $html .= '</div>';
+
+        return $html . '</section>';
+    }
+
+    private static function kpi(string $label, string $value, string $sub, bool $canceled = false): string
+    {
+        return '<div class="nfse-fech__kpi' . ($canceled ? ' nfse-fech__kpi--canceled' : '') . '">'
+            . '<span class="nfse-fech__kpilabel">' . Ui::h($label) . '</span>'
+            . '<span class="nfse-fech__kpivalue nfse-num">' . Ui::h($value) . '</span>'
+            . '<span class="nfse-fech__kpisub">' . Ui::h($sub) . '</span></div>';
+    }
+
+    /** Mesmo POST relatoriosExportZip dos atalhos por competência da aba Emitidas, com ícone de download. */
+    private static function zipForm(string $start, string $end, string $label, string $token, string $class): string
+    {
+        $form = ReportView::postButton('relatoriosExportZip', $label, ReportsController::competenciaZipParams($start, $end), $token, $class);
+        $open = '<button type="submit" class="' . Ui::h($class) . '">';
+
+        return str_replace($open, $open . self::icon('download'), $form);
+    }
+
+    /** "Novembro/2026" */
+    private static function competenciaLabel(string $month): string
+    {
+        return preg_match('/^(\d{4})-(\d{2})$/', $month, $m) === 1
+            ? Dashboard\DashboardPeriod::monthName((int) $m[2]) . '/' . $m[1]
+            : $month;
     }
 
     /**

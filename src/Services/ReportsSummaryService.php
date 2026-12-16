@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenNfse\Services;
 
+use OpenNfse\Controllers\ReportsController;
 use OpenNfse\Views\Dashboard\DashboardPeriod;
 
 /**
@@ -129,13 +130,14 @@ final class ReportsSummaryService
      * @param array{periodo: string, start: string, end: string, month: string} $period
      * @return array<string, mixed>
      */
-    public function build(array $period): array
+    public function build(array $period, ?string $today = null): array
     {
         $start = $period['start'];
         $end = $period['end'];
 
         return [
             'period' => $period,
+            'fechamento' => $this->fechamentoCard($today ?? date('Y-m-d')),
             'falhas' => $this->falhasCard(),
             'fatura_nfse' => $this->faturaNfseCard($period),
             'notas' => $this->notasCard($start, $end),
@@ -211,6 +213,47 @@ final class ReportsSummaryService
         $first = new \DateTimeImmutable($month . '-01');
 
         return [$first->format('Y-m-d'), $first->format('Y-m-t')];
+    }
+
+    /**
+     * Fechamento contábil: sempre o último mês fechado antes do mês de $today (a mesma regra dos atalhos
+     * de ZIP por competência da aba Emitidas), sem olhar o período do resumo. Números pela mesma base da
+     * aba Emitidas (data de emissão, soma do total da fatura): emitidas no mês, inclusive as canceladas
+     * depois, e as canceladas à parte. Os outros 2 meses fechados só viram links de download.
+     *
+     * @return array<string, mixed>
+     */
+    public function fechamentoCard(string $today): array
+    {
+        $presets = ReportsController::recentCompetenciaPresets($today);
+        $atual = array_pop($presets) ?? ['data_inicial' => '', 'data_final' => ''];
+        $start = (string) $atual['data_inicial'];
+        $end = (string) $atual['data_final'];
+        $notas = $this->source->notasDoPeriodo($start, $end);
+        $validas = (int) $notas['emitidas'];
+        $canceladas = (int) $notas['canceladas'];
+        $valorCanceladas = (float) ($notas['valor_canceladas'] ?? 0);
+
+        $outros = [];
+        foreach (array_reverse($presets) as $preset) {
+            $outros[] = [
+                'month' => substr((string) $preset['data_inicial'], 0, 7),
+                'start' => (string) $preset['data_inicial'],
+                'end' => (string) $preset['data_final'],
+            ];
+        }
+
+        return [
+            'month' => substr($start, 0, 7),
+            'start' => $start,
+            'end' => $end,
+            'total' => $validas + $canceladas,
+            'validas' => $validas,
+            'canceladas' => $canceladas,
+            'valor_emitidas' => (float) $notas['valor_emitidas'] + $valorCanceladas,
+            'valor_canceladas' => $valorCanceladas,
+            'outros' => $outros,
+        ];
     }
 
     /** @return array<string, mixed> */

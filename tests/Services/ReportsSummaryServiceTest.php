@@ -339,7 +339,9 @@ final class ReportsSummaryServiceTest extends TestCase
 
         // Exportar: a mesma exportação CSV (POST com token) da aba Emitidas, no período.
         $this->assertStringContainsString('<input type="hidden" name="action" value="relatoriosExport" /><input type="hidden" name="token" value="tok" /><input type="hidden" name="tab" value="emitidas" /><input type="hidden" name="invoiceid" value="" /><input type="hidden" name="data_inicial" value="2026-11-01" /><input type="hidden" name="data_final" value="2026-11-30" /><input type="hidden" name="status" value="EMITIDA,CANCELADA" />', $html);
-        $this->assertSame(1, substr_count($html, 'method="post"'));
+        $this->assertSame(1, substr_count($html, 'value="relatoriosExport"'));
+        // Os outros POSTs são os 3 ZIPs por competência da faixa Fechamento contábil.
+        $this->assertSame(4, substr_count($html, 'method="post"'));
 
         // Período: Mês anterior marcado; Personalizado abre o formulário de datas.
         $this->assertStringContainsString('<a class="nfse-chip" href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=resumo&amp;periodo=mes_anterior" aria-current="true">Mês anterior</a>', $html);
