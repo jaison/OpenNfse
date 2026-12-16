@@ -68,6 +68,10 @@ final class LogRepository
      * primária e o total é uma contagem por faixa de id. Custo proporcional aos logs gravados desde o
      * início do período, não ao tamanho da tabela.
      *
+     * A contagem supõe que id e created_at crescem juntos. Se algum log tiver sido gravado fora de ordem
+     * (relógio do servidor ajustado, hora gravada por outro caminho), o total pode diferir um pouco, nas
+     * bordas do período, do que a aba Logs mostra ao filtrar por created_at.
+     *
      * @return array{total: int, recent: array<int, array{id: int, tipo: string, created_at: string, invoiceid: int}>}
      */
     public function periodSummary(string $start, string $end, int $limit = 3): array

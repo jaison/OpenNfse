@@ -234,7 +234,7 @@ final class ReportsController
 
         echo '<div class="nfse-ui nfse-page">';
         echo ReportsNav::render($active, $_GET, $this->subnavPills());
-        echo '<div class="nfse-withnav__content">';
+        echo '<div class="nfse-rel-content">';
         echo Ui::sectionHeader((string) $activeMeta['label'], (string) $activeMeta['summary'], '', 'nfse-rel-secao');
 
         $method = self::TAB_METHODS[$active];

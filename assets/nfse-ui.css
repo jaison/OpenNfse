@@ -829,6 +829,9 @@
 .nfse-ui .nfse-upd-ack { display: flex; gap: var(--space-2); align-items: flex-start; margin: var(--space-3) 0; font-size: 13px; }
 .nfse-ui .nfse-upd-rollback { margin-top: var(--space-4); }
 
+/* Relatórios: conteúdo da aba abaixo do submenu, com o mesmo respiro de .nfse-withnav__content. */
+.nfse-rel-content { display: flex; flex-direction: column; gap: var(--space-6); min-width: 0; }
+
 /* Relatórios: submenu dentro das abas (← Resumo + 6 itens; segunda linha nos itens que agrupam abas). */
 .nfse-relnav { display: flex; flex-direction: column; gap: var(--space-1); padding: 6px; background: var(--surface-subtle); }
 .nfse-relnav__main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }

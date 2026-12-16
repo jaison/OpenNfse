@@ -137,9 +137,11 @@ final class ReportsSummaryService
         return [
             'period' => $period,
             'falhas' => $this->falhasCard(),
-            'fatura_nfse' => $this->faturaNfseCard($start, $end),
+            'fatura_nfse' => $this->faturaNfseCard($period),
             'notas' => $this->notasCard($start, $end),
-            'integridade' => $this->integridadeCard($period['month']),
+            'integridade' => $this->integridadeCard($period['month']) + [
+                'month_label' => self::isMonthPreset($period) ? '' : self::shortMonthLabel($period['month']),
+            ],
             'logs' => $this->logsCard($start, $end),
         ];
     }
@@ -149,7 +151,8 @@ final class ReportsSummaryService
     {
         $rows = $this->source->falhas(self::FALHAS_LIMIT);
         $shown = count($rows);
-        $total = $shown < self::FALHAS_LIMIT ? $shown : max($shown, $this->source->countFalhas());
+        // Total sempre pela contagem do menu do WHMCS (mesma regra da aba); a lista só dá a prévia.
+        $total = $this->source->countFalhas();
         $oldest = $shown > 0 ? (string) ($rows[$shown - 1]['data'] ?? '') : '';
 
         return [
@@ -160,11 +163,19 @@ final class ReportsSummaryService
         ];
     }
 
-    /** @return array<string, mixed> */
-    private function faturaNfseCard(string $start, string $end): array
+    /**
+     * "Pagas sem NFS-e" segue a aba auditoria, que é mensal: conta o mês da data inicial do período, o
+     * mesmo que o link abre (no Mês atual e no Mês anterior é o próprio período). "NFS-e de fatura não
+     * paga" usa as datas do período, como a aba nfse_nao_pagas e o link dela.
+     *
+     * @param array{periodo: string, start: string, end: string, month: string} $period
+     * @return array<string, mixed>
+     */
+    private function faturaNfseCard(array $period): array
     {
-        $pagas = $this->source->pagasSemNota($start, $end, self::PREVIEW_ROWS);
-        $naoPagas = $this->source->nfseFaturaNaoPaga($start, $end, 2);
+        [$monthStart, $monthEnd] = self::monthRange($period['month']);
+        $pagas = $this->source->pagasSemNota($monthStart, $monthEnd, self::PREVIEW_ROWS);
+        $naoPagas = $this->source->nfseFaturaNaoPaga($period['start'], $period['end'], 2);
 
         return [
             'has_gateways' => (bool) $pagas['has_gateways'],
@@ -174,7 +185,32 @@ final class ReportsSummaryService
             'pagas_depois' => (int) $naoPagas['total_pagas_depois'],
             'nao_pagas_sample' => $naoPagas['sample'],
             'divergencias' => (int) $pagas['total'] + (int) $naoPagas['total_nao_pagas'],
+            'month_label' => self::isMonthPreset($period) ? '' : self::shortMonthLabel($period['month']),
         ];
+    }
+
+    /** Mês atual ou anterior: o período já é o mês das abas mensais e o card não precisa dizer qual é. */
+    public static function isMonthPreset(array $period): bool
+    {
+        return in_array((string) ($period['periodo'] ?? ''), ['mes_atual', 'mes_anterior'], true);
+    }
+
+    /** "novembro/2026" para Y-m. */
+    public static function shortMonthLabel(string $month): string
+    {
+        if (preg_match('/^(\d{4})-(\d{2})$/', $month, $m) !== 1) {
+            return $month;
+        }
+
+        return mb_strtolower(DashboardPeriod::monthName((int) $m[2]), 'UTF-8') . '/' . $m[1];
+    }
+
+    /** @return array{0: string, 1: string} primeiro e último dia do mês Y-m */
+    private static function monthRange(string $month): array
+    {
+        $first = new \DateTimeImmutable($month . '-01');
+
+        return [$first->format('Y-m-d'), $first->format('Y-m-t')];
     }
 
     /** @return array<string, mixed> */

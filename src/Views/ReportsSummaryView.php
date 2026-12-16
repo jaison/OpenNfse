@@ -140,9 +140,12 @@ final class ReportsSummaryView
         $pagas = (int) $card['pagas_sem_nota'];
         $naoPagas = (int) $card['nao_pagas'];
         $hasGateways = (bool) $card['has_gateways'];
+        // Período personalizado: "pagas sem nota" é do mês da aba auditoria (o mesmo do link), e o card diz qual.
+        $monthLabel = (string) ($card['month_label'] ?? '');
+        $scope = $monthLabel === '' ? ' no período' : '';
 
         $number = $divergencias > 0
-            ? self::number(self::int($divergencias), $divergencias === 1 ? 'divergência entre pagamento e nota no período' : 'divergências entre pagamento e nota no período', 'warn')
+            ? self::number(self::int($divergencias), ($divergencias === 1 ? 'divergência' : 'divergências') . ' entre pagamento e nota' . $scope, 'warn')
             : '';
 
         $pagasSub = !$hasGateways
@@ -167,7 +170,7 @@ final class ReportsSummaryView
         $preview .= self::box(
             self::tabUrl('auditoria', $period, true),
             $hasGateways ? self::int($pagas) : '—',
-            $pagas === 1 ? 'fatura paga sem nota' : 'faturas pagas sem nota',
+            ($pagas === 1 ? 'fatura paga sem nota' : 'faturas pagas sem nota') . ($monthLabel !== '' ? ' em ' . $monthLabel : ''),
             $pagasSub,
             $pagas > 0
         );
@@ -180,7 +183,7 @@ final class ReportsSummaryView
         );
         $preview .= '</div>';
         if ($divergencias === 0) {
-            $preview .= self::emptyText('Nenhuma divergência entre pagamento e nota no período.');
+            $preview .= self::emptyText('Nenhuma divergência entre pagamento e nota' . $scope . '.');
         }
 
         $target = $pagas === 0 && $naoPagas > 0 ? self::tabUrl(NfseNaoPagasReportController::TAB, $period) : self::tabUrl('auditoria', $period, true);
@@ -219,7 +222,7 @@ final class ReportsSummaryView
             foreach ($bars as $bar) {
                 $max = max($max, (int) $bar['value']);
             }
-            $preview .= '<div class="nfse-resumo__label">' . ($card['bars_by_month'] ? 'Notas emitidas por mês' : 'Notas emitidas por semana') . '</div>';
+            $preview .= '<div class="nfse-resumo__label">' . ($card['bars_by_month'] ? 'Notas emitidas por mês (sem as canceladas)' : 'Notas emitidas por semana (sem as canceladas)') . '</div>';
             $preview .= '<ul class="nfse-resumo__bars">';
             foreach ($bars as $bar) {
                 $value = (int) $bar['value'];
@@ -283,7 +286,9 @@ final class ReportsSummaryView
     private static function integridadeCard(array $card): string
     {
         $month = (string) $card['month'];
-        $monthName = self::monthName($month);
+        // Período personalizado: a aba é mensal; os textos dizem o mês (com o ano) que o link abre.
+        $monthLabel = (string) ($card['month_label'] ?? '');
+        $monthName = $monthLabel !== '' ? $monthLabel : self::monthName($month);
         $last = $card['last'];
         $monthRun = $card['month_run'];
         $period = ['start' => '', 'end' => '', 'month' => $month];
@@ -322,7 +327,7 @@ final class ReportsSummaryView
             }
         }
 
-        $preview = self::row('DPS do mês × API da Receita', $dpsText, $dpsBadge, self::tabUrl('auditoria_api_dps', $period, true));
+        $preview = self::row($monthLabel !== '' ? 'DPS de ' . $monthLabel . ' × API da Receita' : 'DPS do mês × API da Receita', $dpsText, $dpsBadge, self::tabUrl('auditoria_api_dps', $period, true));
         $preview .= self::row('Pasta de XMLs × notas', 'Procura XMLs órfãos. Só roda ao clicar.', Ui::badge('Manual', 'neutro'), self::tabUrl('xml_auditoria', $period, true));
 
         return self::card([
