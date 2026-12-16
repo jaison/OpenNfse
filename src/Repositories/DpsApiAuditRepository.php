@@ -41,6 +41,15 @@ final class DpsApiAuditRepository
         return $row ? (array) $row : null;
     }
 
+    /** Última execução gravada, de qualquer mês (uma linha pela chave primária). */
+    public function findLatestRun(): ?array
+    {
+        $row = Capsule::table(self::RUNS_TABLE)
+            ->orderBy('id', 'desc')
+            ->first();
+        return $row ? (array) $row : null;
+    }
+
     public function updateRun(int $runId, array $data): void
     {
         $data['updated_at'] = date('Y-m-d H:i:s');

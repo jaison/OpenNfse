@@ -60,4 +60,64 @@ final class LogRepository
 
         return $row ? (string) ($row->request ?? '') : null;
     }
+
+    /**
+     * Logs gravados entre $start e $end (Y-m-d, dias inteiros): total e os $limit mais recentes, sem
+     * request/response. created_at não tem índice, mas os logs só são inseridos (insert() grava a hora
+     * atual), então o id cresce com created_at: as bordas do período saem de buscas pelo fim da chave
+     * primária e o total é uma contagem por faixa de id. Custo proporcional aos logs gravados desde o
+     * início do período, não ao tamanho da tabela.
+     *
+     * @return array{total: int, recent: array<int, array{id: int, tipo: string, created_at: string, invoiceid: int}>}
+     */
+    public function periodSummary(string $start, string $end, int $limit = 3): array
+    {
+        $from = $start . ' 00:00:00';
+        $to = $end . ' 23:59:59';
+
+        $last = Capsule::table('mod_opennfse_logs')
+            ->select(['id'])
+            ->where('created_at', '<=', $to)
+            ->orderBy('id', 'desc')
+            ->first();
+        $lastId = $last ? (int) ($last->id ?? 0) : 0;
+        if ($lastId <= 0) {
+            return ['total' => 0, 'recent' => []];
+        }
+
+        $before = Capsule::table('mod_opennfse_logs')
+            ->select(['id'])
+            ->where('created_at', '<', $from)
+            ->orderBy('id', 'desc')
+            ->first();
+        $beforeId = $before ? (int) ($before->id ?? 0) : 0;
+        if ($beforeId >= $lastId) {
+            return ['total' => 0, 'recent' => []];
+        }
+
+        $total = (int) Capsule::table('mod_opennfse_logs')
+            ->where('id', '>', $beforeId)
+            ->where('id', '<=', $lastId)
+            ->count();
+
+        $rows = Capsule::table('mod_opennfse_logs as l')
+            ->leftJoin('mod_opennfse_notas as n', 'n.id', '=', 'l.nota_id')
+            ->select(['l.id', 'l.tipo', 'l.created_at', 'n.invoiceid as invoiceid'])
+            ->where('l.id', '>', $beforeId)
+            ->where('l.id', '<=', $lastId)
+            ->orderBy('l.id', 'desc')
+            ->limit(max(1, min(10, $limit)))
+            ->get();
+        $recent = [];
+        foreach ($rows as $r) {
+            $recent[] = [
+                'id' => (int) ($r->id ?? 0),
+                'tipo' => (string) ($r->tipo ?? ''),
+                'created_at' => (string) ($r->created_at ?? ''),
+                'invoiceid' => (int) ($r->invoiceid ?? 0),
+            ];
+        }
+
+        return ['total' => $total, 'recent' => $recent];
+    }
 }

@@ -16,6 +16,7 @@ use OpenNfse\Repositories\NotaRepository;
 use OpenNfse\Repositories\PaymentGatewaySettingsRepository;
 use OpenNfse\Repositories\QueueRepository;
 use OpenNfse\Repositories\ReportRepository;
+use OpenNfse\Repositories\ReportsSummaryRepository;
 use OpenNfse\Repositories\ServiceNbsCatalogRepository;
 use OpenNfse\Repositories\WhmcsInvoiceRepository;
 use OpenNfse\Repositories\WhmcsPaymentGatewayRepository;
@@ -28,11 +29,15 @@ use OpenNfse\Services\NfseService;
 use OpenNfse\Services\QueueErrorClassifierService;
 use OpenNfse\Services\QueueService;
 use OpenNfse\Services\QueueStatePolicy;
+use OpenNfse\Services\ReportsSummaryService;
+use OpenNfse\Services\ReportsSummarySource;
 use OpenNfse\Services\StorageService;
 use OpenNfse\Services\TokenService;
 use WHMCS\Database\Capsule;
 use OpenNfse\Controllers\Support\AdminHelpersTrait;
 use OpenNfse\Views\ReportView;
+use OpenNfse\Views\ReportsNav;
+use OpenNfse\Views\ReportsSummaryView;
 use OpenNfse\Views\Ui;
 
 final class ReportsController
@@ -137,65 +142,77 @@ final class ReportsController
         ];
     }
 
+    /** Página inicial de Relatórios e destino de tab ausente ou inválida. */
+    public const RESUMO_TAB = 'resumo';
+
+    /**
+     * Abas de Relatórios: título e resumo do cabeçalho de cada uma (os mesmos de antes).
+     * auditoria_api segue fora da lista (aba sem acesso pela rota).
+     */
+    public const TAB_META = [
+        'emitidas' => [
+            'label' => 'NFS-e Emitidas',
+            'summary' => 'Notas emitidas e canceladas no período, com totais e exportações.',
+        ],
+        'cancelamentos' => [
+            'label' => 'Cancelamentos',
+            'summary' => 'Cancelamentos do período, para conferência fiscal e contábil.',
+        ],
+        'historico_fiscal' => [
+            'label' => 'Histórico Fiscal',
+            'summary' => 'Documentos e eventos fiscais de cada fatura ao longo do tempo.',
+        ],
+        'auditoria' => [
+            'label' => 'Auditoria Emissão',
+            'summary' => 'Faturas pagas em gateways ativos que não geraram NFS-e nem entraram na fila.',
+        ],
+        NfseNaoPagasReportController::TAB => [
+            'label' => 'NFS-e de faturas não pagas',
+            'summary' => 'Notas cuja fatura não está paga e notas emitidas antes do pagamento.',
+        ],
+        'auditoria_api_dps' => [
+            'label' => 'Auditoria DPS > API',
+            'summary' => 'Confere as DPS do período na API e procura lacunas na numeração.',
+        ],
+        'xml_auditoria' => [
+            'label' => 'Auditoria XML',
+            'summary' => 'Compara a pasta de XMLs com as notas para achar órfãos e referências quebradas.',
+        ],
+        'falhas' => [
+            'label' => 'Falhas',
+            'summary' => 'Erros de emissão e rejeições que pedem correção manual.',
+        ],
+        'logs' => [
+            'label' => 'Logs',
+            'summary' => 'Requisições e respostas da API, para suporte e diagnóstico.',
+        ],
+    ];
+
+    /** Método que desenha cada aba (embedded), o mesmo de antes. */
+    public const TAB_METHODS = [
+        'emitidas' => 'showRelatorioEmitidas',
+        'cancelamentos' => 'showRelatorioCancelamentos',
+        'historico_fiscal' => 'showRelatorioHistoricoFiscal',
+        'auditoria' => 'showRelatorioAuditoria',
+        NfseNaoPagasReportController::TAB => 'showRelatorioNfseNaoPagas',
+        'auditoria_api_dps' => 'showRelatorioAuditoriaApiDps',
+        'xml_auditoria' => 'showRelatorioXmlAuditoria',
+        'falhas' => 'showRelatorioFalhas',
+        'logs' => 'showRelatorioLogs',
+    ];
+
+    /** Aba pedida na URL; ausente ou desconhecida abre o resumo. */
+    public static function resolveTab(mixed $tab): string
+    {
+        $tab = is_scalar($tab) ? trim((string) $tab) : '';
+
+        return isset(self::TAB_METHODS[$tab]) ? $tab : self::RESUMO_TAB;
+    }
+
     public function showRelatorios(): void
     {
-        $active = trim((string) ($_GET['tab'] ?? 'emitidas'));
+        $active = self::resolveTab($_GET['tab'] ?? '');
         $isAjaxRequest = (string) ($_REQUEST['ajax'] ?? '') === '1';
-        // Ordem e grupos do submenu: notas, conferências e diagnóstico.
-        $tabMeta = [
-            'emitidas' => [
-                'group' => 'Notas',
-                'label' => 'NFS-e Emitidas',
-                'summary' => 'Notas emitidas e canceladas no período, com totais e exportações.',
-            ],
-            'cancelamentos' => [
-                'group' => 'Notas',
-                'label' => 'Cancelamentos',
-                'summary' => 'Cancelamentos do período, para conferência fiscal e contábil.',
-            ],
-            'historico_fiscal' => [
-                'group' => 'Notas',
-                'label' => 'Histórico Fiscal',
-                'summary' => 'Documentos e eventos fiscais de cada fatura ao longo do tempo.',
-            ],
-            'auditoria' => [
-                'group' => 'Conferência',
-                'label' => 'Auditoria Emissão',
-                'summary' => 'Faturas pagas em gateways ativos que não geraram NFS-e nem entraram na fila.',
-            ],
-            NfseNaoPagasReportController::TAB => [
-                'group' => 'Conferência',
-                'label' => 'NFS-e de faturas não pagas',
-                'summary' => 'Notas cuja fatura não está paga e notas emitidas antes do pagamento.',
-            ],
-            'auditoria_api_dps' => [
-                'group' => 'Conferência',
-                'label' => 'Auditoria DPS > API',
-                'summary' => 'Confere as DPS do período na API e procura lacunas na numeração.',
-            ],
-            'xml_auditoria' => [
-                'group' => 'Conferência',
-                'label' => 'Auditoria XML',
-                'summary' => 'Compara a pasta de XMLs com as notas para achar órfãos e referências quebradas.',
-            ],
-            'falhas' => [
-                'group' => 'Diagnóstico',
-                'label' => 'Falhas',
-                'summary' => 'Erros de emissão e rejeições que pedem correção manual.',
-            ],
-            'logs' => [
-                'group' => 'Diagnóstico',
-                'label' => 'Logs',
-                'summary' => 'Requisições e respostas da API, para suporte e diagnóstico.',
-            ],
-        ];
-        $allowed = [];
-        foreach ($tabMeta as $key => $meta) {
-            $allowed[$key] = (string) ($meta['label'] ?? $key);
-        }
-        if (!isset($allowed[$active])) {
-            $active = 'emitidas';
-        }
 
         // Requests AJAX da auditoria DPS precisam sair antes do layout completo
         // para evitar contaminar a resposta JSON com o HTML do módulo.
@@ -207,60 +224,88 @@ final class ReportsController
         Module::ui()->renderHeader('Relatórios - OpenNfse');
         $this->renderTabs('relatorios');
 
-        $activeMeta = $tabMeta[$active] ?? $tabMeta['emitidas'];
-        if ($active === 'auditoria_api') {
-            $activeMeta = [
-                'label' => 'Auditoria API (NSU)',
-                'summary' => 'Documentos distribuídos pela API (por NSU) comparados com o histórico fiscal do mês.',
-            ];
+        if ($active === self::RESUMO_TAB) {
+            $this->showResumo();
+            Module::ui()->renderFooter();
+            return;
         }
 
-        $navItems = [];
-        $lastGroup = '';
-        foreach ($allowed as $key => $label) {
-            $group = (string) ($tabMeta[$key]['group'] ?? '');
-            if ($group !== '' && $group !== $lastGroup) {
-                $navItems[] = ['group' => $group];
-                $lastGroup = $group;
-            }
-            $navItems[] = [
-                'label' => $label,
-                'href' => self::subnavUrl($key, $_GET),
-                'current' => $key === $active,
-            ];
-        }
+        $activeMeta = self::TAB_META[$active];
 
         echo '<div class="nfse-ui nfse-page">';
-        echo '<div class="nfse-withnav">';
-        echo Ui::subnav($navItems, 'Relatórios');
+        echo ReportsNav::render($active, $_GET, $this->subnavPills());
         echo '<div class="nfse-withnav__content">';
-        echo Ui::sectionHeader((string) ($activeMeta['label'] ?? 'Relatórios'), (string) ($activeMeta['summary'] ?? ''), '', 'nfse-rel-secao');
+        echo Ui::sectionHeader((string) $activeMeta['label'], (string) $activeMeta['summary'], '', 'nfse-rel-secao');
 
-        if ($active === 'falhas') {
-            $this->showRelatorioFalhas(true);
-        } elseif ($active === 'cancelamentos') {
-            $this->showRelatorioCancelamentos(true);
-        } elseif ($active === 'auditoria') {
-            $this->showRelatorioAuditoria(true);
-        } elseif ($active === NfseNaoPagasReportController::TAB) {
-            (new NfseNaoPagasReportController())->render();
-        } elseif ($active === 'xml_auditoria') {
-            $this->showRelatorioXmlAuditoria(true);
-        } elseif ($active === 'historico_fiscal') {
-            $this->showRelatorioHistoricoFiscal(true);
-        } elseif ($active === 'auditoria_api_dps') {
-            $this->showRelatorioAuditoriaApiDps(true);
-        } elseif ($active === 'auditoria_api') {
-            $this->showRelatorioAuditoriaApi(true);
-        } elseif ($active === 'logs') {
-            $this->showRelatorioLogs(true);
-        } else {
-            $this->showRelatorioEmitidas(true);
-        }
+        $method = self::TAB_METHODS[$active];
+        $this->{$method}(true);
 
-        echo '</div></div></div>';
+        echo '</div></div>';
 
         Module::ui()->renderFooter();
+    }
+
+    /** Aba "NFS-e de faturas não pagas" (controlador próprio). */
+    public function showRelatorioNfseNaoPagas(bool $embedded = false): void
+    {
+        (new NfseNaoPagasReportController())->render();
+    }
+
+    /**
+     * Resumo (tab=resumo): período e os 6 cards. Só leituras do banco, curtas e com limite
+     * (ReportsSummaryRepository); não chama a API nem lê a pasta de XMLs.
+     */
+    public function showResumo(?ReportsSummarySource $source = null, ?string $today = null, ?string $token = null): void
+    {
+        $today ??= date('Y-m-d');
+        $source ??= new ReportsSummaryRepository(fn (): array => array_keys($this->getAuditoriaActiveGatewayMap()));
+        $period = ReportsSummaryService::resolvePeriod($_GET, $today);
+
+        try {
+            $data = (new ReportsSummaryService($source))->build($period);
+        } catch (\Throwable $e) {
+            echo '<div class="nfse-ui nfse-page">'
+                . ReportsNav::render(self::RESUMO_TAB, [])
+                . Ui::callout('danger', 'Não foi possível montar o resumo', 'Abra os relatórios pelo submenu ou tente de novo. Detalhe: ' . $e->getMessage())
+                . '</div>';
+            return;
+        }
+
+        echo ReportsSummaryView::render($data, $token ?? (new TokenService())->token(), $today);
+    }
+
+    /**
+     * Contagens baratas do submenu: falhas abertas (a mesma contagem do menu do WHMCS) e a data da
+     * última conferência DPS × API. Sem contagem quando a leitura falhar.
+     *
+     * @return array<string, array{text: string, tone: string}>
+     */
+    private function subnavPills(): array
+    {
+        $pills = [];
+        try {
+            $falhas = (new ReportRepository())->countFalhas();
+            if ($falhas > 0) {
+                $pills['falhas'] = ['text' => number_format($falhas, 0, ',', '.'), 'tone' => 'danger'];
+            }
+        } catch (\Throwable $e) {
+            // Sem contagem.
+        }
+        try {
+            $run = (new DpsApiAuditRepository())->findLatestRun();
+            if ($run !== null) {
+                $info = ReportsSummaryService::runInfo($run);
+                $ts = $info['date'] !== '' ? strtotime($info['date']) : false;
+                if ($ts !== false) {
+                    $tone = $info['running'] ? 'neutro' : ($info['issues'] > 0 ? 'warn' : 'ok');
+                    $pills['integridade'] = ['text' => date('d/m', $ts), 'tone' => $tone];
+                }
+            }
+        } catch (\Throwable $e) {
+            // Sem contagem.
+        }
+
+        return $pills;
     }
 
 

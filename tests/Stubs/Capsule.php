@@ -178,6 +178,42 @@ final class CapsuleQueryStub
         return $this;
     }
 
+    public function leftJoin(...$args): self
+    {
+        return $this;
+    }
+
+    public function whereNotNull(...$args): self
+    {
+        return $this;
+    }
+
+    public function whereNotExists(...$args): self
+    {
+        return $this;
+    }
+
+    public function whereBetween(...$args): self
+    {
+        return $this;
+    }
+
+    public function orWhere(...$args): self
+    {
+        return $this;
+    }
+
+    public function offset(...$args): self
+    {
+        return $this;
+    }
+
+    /** Quantidade de linhas da tabela (ignora os filtros). */
+    public function count(...$args): int
+    {
+        return count(Capsule::$rows[$this->table] ?? []);
+    }
+
     /** Primeira linha compatível com as igualdades simples do where(). */
     public function first(): ?object
     {

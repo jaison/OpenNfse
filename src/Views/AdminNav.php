@@ -14,7 +14,7 @@ final class AdminNav
     public const TABS = [
         'dashboard' => ['label' => 'Dashboard', 'url' => 'addonmodules.php?module=OpenNfse&action=dashboard', 'icon' => 'grid'],
         'fila' => ['label' => 'Fila', 'url' => 'addonmodules.php?module=OpenNfse&action=fila', 'icon' => 'list'],
-        'relatorios' => ['label' => 'Relatórios', 'url' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=emitidas', 'icon' => 'bars'],
+        'relatorios' => ['label' => 'Relatórios', 'url' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=resumo', 'icon' => 'bars'],
         'config' => ['label' => 'Configurações', 'url' => 'addonmodules.php?module=OpenNfse&action=config', 'icon' => 'gear'],
     ];
 
@@ -22,7 +22,7 @@ final class AdminNav
     public const TITLES = [
         'dashboard' => ['Visão geral', ''],
         'fila' => ['Fila', 'Itens de emissão e consulta'],
-        'relatorios' => ['Relatórios', 'Notas, cancelamentos e exportações'],
+        'relatorios' => ['Relatórios', 'Notas, falhas, conferências e exportações'],
         'config' => ['Configurações', 'Certificado, prestador e processamento'],
     ];
 

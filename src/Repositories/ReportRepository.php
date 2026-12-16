@@ -451,6 +451,37 @@ final class ReportRepository
         return $this->dashboardOverview(date('Y-m-01'), date('Y-m-t'));
     }
 
+    /**
+     * Notas EMITIDA por dia de emissão (Y-m-d => quantidade): a série "emitidas" do gráfico da Dashboard,
+     * também usada nas barras por semana do resumo de Relatórios. Uma consulta agrupada por dia.
+     *
+     * @return array<string, int>
+     */
+    public function emitidasPorDia(string $fromDate = '', string $toDate = ''): array
+    {
+        [$startDate, $endDate, $start, $end] = $this->normalizeDashboardRange($fromDate, $toDate);
+        unset($startDate, $endDate);
+
+        $rows = Capsule::table('mod_opennfse_notas as n')
+            ->select([
+                Capsule::raw('DATE(n.emitida_em) as dia'),
+                Capsule::raw('COUNT(*) as total'),
+            ])
+            ->where('n.status', 'EMITIDA')
+            ->whereBetween('n.emitida_em', [$start, $end])
+            ->groupBy(Capsule::raw('DATE(n.emitida_em)'))
+            ->get();
+        $out = [];
+        foreach ($rows as $row) {
+            $dia = (string) ($row->dia ?? '');
+            if ($dia !== '') {
+                $out[$dia] = (int) ($row->total ?? 0);
+            }
+        }
+
+        return $out;
+    }
+
     public function dashboardDailySeries(string $fromDate = '', string $toDate = ''): array
     {
         [$startDate, $endDate, $start, $end] = $this->normalizeDashboardRange($fromDate, $toDate);
@@ -470,18 +501,9 @@ final class ReportRepository
             $cursor = $cursor->modify('+1 day');
         }
 
-        foreach (Capsule::table('mod_opennfse_notas as n')
-            ->select([
-                Capsule::raw('DATE(n.emitida_em) as dia'),
-                Capsule::raw('COUNT(*) as total'),
-            ])
-            ->where('n.status', 'EMITIDA')
-            ->whereBetween('n.emitida_em', [$start, $end])
-            ->groupBy(Capsule::raw('DATE(n.emitida_em)'))
-            ->get() as $row) {
-            $dia = (string) ($row->dia ?? '');
+        foreach ($this->emitidasPorDia($startDate, $endDate) as $dia => $total) {
             if (isset($series[$dia])) {
-                $series[$dia]['emitidas'] = (int) ($row->total ?? 0);
+                $series[$dia]['emitidas'] = $total;
             }
         }
 

@@ -1,0 +1,330 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenNfse\Tests\Services;
+
+use OpenNfse\Controllers\ReportsController;
+use OpenNfse\Repositories\ReportsSummaryRepository;
+use OpenNfse\Services\ReportsSummaryService;
+use OpenNfse\Views\ReportsSummaryView;
+use PHPUnit\Framework\TestCase;
+use WHMCS\Database\Capsule;
+
+final class ReportsSummaryServiceTest extends TestCase
+{
+    private const TODAY = '2026-12-16';
+
+    /** @var array<string, mixed> */
+    private array $getBackup = [];
+
+    protected function setUp(): void
+    {
+        $this->getBackup = $_GET;
+        Capsule::reset();
+    }
+
+    protected function tearDown(): void
+    {
+        $_GET = $this->getBackup;
+        Capsule::reset();
+    }
+
+    /** @return array{periodo: string, start: string, end: string, month: string} */
+    private static function period(array $query): array
+    {
+        return ReportsSummaryService::resolvePeriod($query, self::TODAY);
+    }
+
+    // Período
+
+    public function testPeriodoPadraoEhOMesAtualAteHoje(): void
+    {
+        $this->assertSame(['periodo' => 'mes_atual', 'start' => '2026-12-01', 'end' => '2026-12-16', 'month' => '2026-12'], self::period([]));
+        $this->assertSame('mes_atual', self::period(['periodo' => 'mes_atual'])['periodo']);
+        $this->assertSame('mes_atual', self::period(['periodo' => 'xpto'])['periodo']);
+    }
+
+    public function testMesAnterior(): void
+    {
+        $this->assertSame(['periodo' => 'mes_anterior', 'start' => '2026-11-01', 'end' => '2026-11-30', 'month' => '2026-11'], self::period(['periodo' => 'mes_anterior']));
+    }
+
+    public function testPersonalizado(): void
+    {
+        $p = self::period(['periodo' => 'personalizado', 'data_inicial' => '2026-11-05', 'data_final' => '2026-11-20']);
+        $this->assertSame(['periodo' => 'personalizado', 'start' => '2026-11-05', 'end' => '2026-11-20', 'month' => '2026-11'], $p);
+
+        // Datas invertidas são trocadas; inválidas caem no mês atual.
+        $this->assertSame('2026-11-05', self::period(['periodo' => 'personalizado', 'data_inicial' => '2026-11-20', 'data_final' => '2026-11-05'])['start']);
+    }
+
+    public function testFiltrosQueVoltamDeUmaAbaPeloSubmenu(): void
+    {
+        // Datas da aba Emitidas no padrão (mês atual até hoje) voltam a ser "Mês atual".
+        $this->assertSame('mes_atual', self::period(['data_inicial' => '2026-12-01', 'data_final' => '2026-12-16'])['periodo']);
+        $this->assertSame('mes_atual', self::period(['data_inicial' => '2026-12-01', 'data_final' => '2026-12-31'])['periodo']);
+        $this->assertSame('2026-12-16', self::period(['data_inicial' => '2026-12-01', 'data_final' => '2026-12-31'])['end']);
+        $this->assertSame('mes_anterior', self::period(['data_inicial' => '2026-11-01', 'data_final' => '2026-11-30'])['periodo']);
+        // Abas mensais levam só mes.
+        $this->assertSame('mes_anterior', self::period(['mes' => '2026-11'])['periodo']);
+        $this->assertSame(['periodo' => 'personalizado', 'start' => '2026-09-01', 'end' => '2026-09-30', 'month' => '2026-09'], self::period(['mes' => '2026-09']));
+        $this->assertSame('mes_atual', self::period(['mes' => 'lixo'])['periodo']);
+    }
+
+    public function testTitulosERotulos(): void
+    {
+        $this->assertSame('Resumo de dezembro de 2026', ReportsSummaryService::title(self::period([])));
+        $this->assertSame('Resumo de novembro de 2026', ReportsSummaryService::title(self::period(['periodo' => 'mes_anterior'])));
+        $this->assertSame('Resumo de 05/11 a 20/11/2026', ReportsSummaryService::title(self::period(['periodo' => 'personalizado', 'data_inicial' => '2026-11-05', 'data_final' => '2026-11-20'])));
+        $this->assertSame('01/12 a 16/12/2026', ReportsSummaryService::rangeLabel('2026-12-01', '2026-12-16'));
+        $this->assertSame('20/12/2025 a 10/01/2026', ReportsSummaryService::rangeLabel('2025-12-20', '2026-01-10'));
+        $this->assertSame('16/12/2026', ReportsSummaryService::rangeLabel('2026-12-16', '2026-12-16'));
+    }
+
+    public function testBarrasPorSemana(): void
+    {
+        $bars = ReportsSummaryService::bars('2026-12-01', '2026-12-16', ['2026-12-01' => 10, '2026-12-07' => 48, '2026-12-08' => 52, '2026-12-16' => 18, '2026-11-30' => 99]);
+
+        $this->assertSame([
+            ['label' => '01 a 07/12', 'value' => 58],
+            ['label' => '08 a 14/12', 'value' => 52],
+            ['label' => '15 e 16/12', 'value' => 18],
+        ], $bars);
+        $this->assertSame([['label' => '29/11 a 05/12', 'value' => 0]], ReportsSummaryService::bars('2026-11-29', '2026-12-05', []));
+        $this->assertSame([['label' => '05/12', 'value' => 0]], ReportsSummaryService::bars('2026-12-05', '2026-12-05', []));
+    }
+
+    public function testBarrasPorMesEmPeriodoLongo(): void
+    {
+        $bars = ReportsSummaryService::bars('2026-09-15', '2026-12-16', ['2026-10-01' => 3, '2026-12-10' => 2]);
+
+        $this->assertSame(['set/2026', 'out/2026', 'nov/2026', 'dez/2026'], array_column($bars, 'label'));
+        $this->assertSame([0, 3, 0, 2], array_column($bars, 'value'));
+    }
+
+    // Cards
+
+    public function testCardsComBancoVazio(): void
+    {
+        // Banco vazio de verdade: a fonte do controlador sobre o stub do Capsule, sem linha nenhuma.
+        $source = new ReportsSummaryRepository(static fn (): array => ['paypal']);
+        $data = (new ReportsSummaryService($source))->build(self::period([]));
+
+        $this->assertSame(['total' => 0, 'truncated' => false, 'oldest' => '', 'recent' => []], $data['falhas']);
+        $this->assertSame(0, $data['fatura_nfse']['divergencias']);
+        $this->assertTrue($data['fatura_nfse']['has_gateways']);
+        $this->assertSame(0, $data['notas']['total']);
+        $this->assertSame([], $data['notas']['bars']);
+        $this->assertNull($data['integridade']['last']);
+        $this->assertNull($data['integridade']['month_run']);
+        $this->assertSame(['total' => 0, 'recent' => []], $data['logs']);
+
+        $html = ReportsSummaryView::render($data, 'tok', self::TODAY);
+        $this->assertStringContainsString('Resumo de dezembro de 2026', $html);
+        $this->assertStringContainsString('Nenhuma falha aberta.', $html);
+        $this->assertStringContainsString('Nenhuma divergência entre pagamento e nota no período.', $html);
+        $this->assertStringContainsString('Nenhuma nota emitida ou cancelada no período.', $html);
+        $this->assertStringContainsString('nenhuma conferência das DPS registrada', $html);
+        $this->assertStringContainsString('Nenhuma requisição registrada no período.', $html);
+        $this->assertStringContainsString('<span class="nfse-badge nfse-badge--ok">Sem falhas</span>', $html);
+        $this->assertStringContainsString('<span class="nfse-badge nfse-badge--neutro">Manual</span>', $html);
+        $this->assertSame(6, substr_count($html, '<section class="nfse-card nfse-resumo__card'));
+    }
+
+    public function testSemGatewayAtivo(): void
+    {
+        $source = new ReportsSummaryRepository(static fn (): array => []);
+        $data = (new ReportsSummaryService($source))->build(self::period([]));
+
+        $this->assertFalse($data['fatura_nfse']['has_gateways']);
+        $this->assertStringContainsString('Nenhum gateway ativo para conferir.', ReportsSummaryView::render($data, '', self::TODAY));
+    }
+
+    public function testCardsComDados(): void
+    {
+        $spy = new SpyReportsSummarySource();
+        $spy->falhas = [
+            ['invoiceid' => 10490, 'companyname' => 'Mercado Vila Nova', 'data' => '2026-12-16 09:10:00', 'erro' => 'Sem resposta da API'],
+            ['invoiceid' => 10481, 'firstname' => 'Ana', 'lastname' => 'Lima', 'data' => '2026-12-15 10:00:00', 'erro' => 'E0712 <b>rejeitada</b>'],
+            ['invoiceid' => 10477, 'data' => '2026-12-14 08:00:00', 'erro' => ''],
+            ['invoiceid' => 10470, 'data' => '2026-12-10 08:00:00', 'erro' => 'x'],
+        ];
+        $spy->pagas = ['has_gateways' => true, 'total' => 2, 'sample' => [10468, 10473]];
+        $spy->naoPagas = ['total_notas' => 2, 'total_nao_pagas' => 1, 'total_pagas_depois' => 1, 'sample' => [['numero_nf' => '1259', 'invoiceid' => 10455]]];
+        $spy->notas = ['emitidas' => 123, 'canceladas' => 5, 'valor_emitidas' => 41230.0];
+        $spy->porDia = ['2026-12-02' => 58, '2026-12-09' => 52, '2026-12-15' => 13];
+        $spy->ultimaDps = ['audit_month' => '2026-11', 'status' => 'done', 'finished_at' => '2026-12-02 10:00:00', 'gap_count' => 0];
+        $spy->logs = ['total' => 412, 'recent' => [['id' => 9, 'tipo' => 'EMITIR', 'created_at' => '2026-12-16 14:32:00', 'invoiceid' => 10495]]];
+
+        $data = (new ReportsSummaryService($spy))->build(self::period([]));
+
+        $this->assertSame(4, $data['falhas']['total']);
+        $this->assertSame('2026-12-10 08:00:00', $data['falhas']['oldest']);
+        $this->assertCount(3, $data['falhas']['recent']);
+        $this->assertNotContains('countFalhas', $spy->calls, 'Com menos falhas que o limite, a lista já dá o total.');
+        $this->assertSame(3, $data['fatura_nfse']['divergencias']);
+        $this->assertSame(128, $data['notas']['total']);
+        $this->assertSame([58, 52, 13], array_column($data['notas']['bars'], 'value'));
+        $this->assertSame(['month' => '2026-11', 'date' => '2026-12-02 10:00:00', 'running' => false, 'issues' => 0, 'processed' => 0, 'total' => 0], $data['integridade']['last']);
+        $this->assertContains('auditoriaDpsDoMes 2026-12', $spy->calls);
+
+        $html = ReportsSummaryView::render($data, 'tok', self::TODAY);
+        $this->assertStringContainsString('<span class="nfse-badge nfse-badge--danger">Ação necessária</span>', $html);
+        $this->assertStringContainsString('falhas abertas; a mais antiga é de 10/12', $html);
+        $this->assertStringContainsString('Fatura #10490 · Mercado Vila Nova', $html);
+        $this->assertStringContainsString('Fatura #10481 · Ana Lima', $html);
+        $this->assertStringContainsString('E0712 &lt;b&gt;rejeitada&lt;/b&gt;', $html);
+        $this->assertStringContainsString('Corrigir falhas', $html);
+        $this->assertStringContainsString('<span class="nfse-badge nfse-badge--warn">Atenção</span>', $html);
+        $this->assertStringContainsString('#10468 e #10473', $html);
+        $this->assertStringContainsString('NFS-e 1259 (#10455)', $html);
+        $this->assertStringContainsString('1 nota de fatura paga após a emissão', $html);
+        $this->assertStringContainsString('R$ 41.230,00', $html);
+        $this->assertStringContainsString('128 notas, 5 delas canceladas', $html);
+        $this->assertStringContainsString('01 a 07/12', $html);
+        $this->assertStringContainsString('<span class="nfse-badge nfse-badge--ok">Sem divergências</span>', $html);
+        $this->assertStringContainsString('última conferência das DPS; dezembro ainda não conferido', $html);
+        $this->assertStringContainsString('Em 02/12 (novembro): tudo certo.', $html);
+        $this->assertStringContainsString('Conferir dezembro', $html);
+        $this->assertStringContainsString('requisições no período', $html);
+        $this->assertStringContainsString('Fatura #10495 · Log #9', $html);
+        $this->assertStringContainsString('16/12 14:32', $html);
+    }
+
+    public function testFalhasAcimaDoLimiteUsamAContagem(): void
+    {
+        $spy = new SpyReportsSummarySource();
+        for ($i = 0; $i < ReportsSummaryService::FALHAS_LIMIT; $i++) {
+            $spy->falhas[] = ['invoiceid' => 1000 + $i, 'data' => '2026-12-01 00:00:00', 'erro' => 'x'];
+        }
+        $spy->countFalhas = 250;
+
+        $data = (new ReportsSummaryService($spy))->build(self::period([]));
+
+        $this->assertSame(250, $data['falhas']['total']);
+        $this->assertTrue($data['falhas']['truncated']);
+        $this->assertStringContainsString('a mais antiga listada é de 01/12', ReportsSummaryView::render($data, '', self::TODAY));
+    }
+
+    public function testIntegridadeComDivergenciaOuEmAndamento(): void
+    {
+        $spy = new SpyReportsSummarySource();
+        $spy->ultimaDps = ['audit_month' => '2026-12', 'status' => 'done', 'updated_at' => '2026-12-05 10:00:00', 'chave_divergente_count' => 1, 'gap_count' => 2];
+        $data = (new ReportsSummaryService($spy))->build(self::period([]));
+        $html = ReportsSummaryView::render($data, '', self::TODAY);
+
+        $this->assertNotContains('auditoriaDpsDoMes 2026-12', $spy->calls, 'A última execução já é do mês.');
+        $this->assertStringContainsString('dezembro conferido em 05/12', $html);
+        $this->assertStringContainsString('3 divergências.', $html);
+
+        $spy->ultimaDps = ['audit_month' => '2026-12', 'status' => 'running', 'created_at' => '2026-12-16 09:00:00', 'processed_items' => 10, 'total_items' => 40];
+        $html = ReportsSummaryView::render((new ReportsSummaryService($spy))->build(self::period([])), '', self::TODAY);
+        $this->assertStringContainsString('<span class="nfse-badge nfse-badge--neutro">Em andamento</span>', $html);
+        $this->assertStringContainsString('em andamento, 10 de 40 DPS.', $html);
+    }
+
+    // Links e ações
+
+    public function testLinksDoResumoSoLevamTabEPeriodo(): void
+    {
+        $spy = new SpyReportsSummarySource();
+        $spy->pagas = ['has_gateways' => true, 'total' => 1, 'sample' => [5]];
+        $spy->naoPagas = ['total_notas' => 1, 'total_nao_pagas' => 1, 'total_pagas_depois' => 0, 'sample' => []];
+        $period = self::period(['periodo' => 'mes_anterior']);
+        $html = ReportsSummaryView::render((new ReportsSummaryService($spy))->build($period), 'tok', self::TODAY);
+
+        preg_match_all('/href="([^"]*)"/', $html, $m);
+        $hrefs = array_map(static fn (string $h): string => html_entity_decode($h, ENT_QUOTES, 'UTF-8'), $m[1]);
+        $tabs = [];
+        foreach ($hrefs as $href) {
+            parse_str((string) parse_url($href, PHP_URL_QUERY), $query);
+            $this->assertSame('OpenNfse', $query['module'] ?? '', $href);
+            $this->assertSame('relatorios', $query['action'] ?? '', $href);
+            $this->assertSame([], array_diff(array_keys($query), ['module', 'action', 'tab', 'data_inicial', 'data_final', 'mes', 'periodo']), $href);
+            $tabs[] = $query['tab'];
+        }
+        foreach (['falhas', 'auditoria', 'nfse_nao_pagas', 'emitidas', 'auditoria_api_dps', 'xml_auditoria', 'logs'] as $tab) {
+            $this->assertContains($tab, $tabs);
+        }
+        $this->assertContains('addonmodules.php?module=OpenNfse&action=relatorios&tab=emitidas&data_inicial=2026-11-01&data_final=2026-11-30', $hrefs);
+        $this->assertContains('addonmodules.php?module=OpenNfse&action=relatorios&tab=auditoria&mes=2026-11', $hrefs);
+        $this->assertContains('addonmodules.php?module=OpenNfse&action=relatorios&tab=auditoria_api_dps&mes=2026-11', $hrefs);
+        $this->assertContains('addonmodules.php?module=OpenNfse&action=relatorios&tab=falhas', $hrefs);
+
+        foreach (['start_auditoria', 'sync_nsu', 'run_id', 'dps_audit_action', 'ajax', 'page', 'dps_page', 'gap_page', 'per_page'] as $param) {
+            $this->assertStringNotContainsString($param . '=', $html, $param);
+            $this->assertStringNotContainsString('name="' . $param . '"', $html, $param);
+        }
+    }
+
+    public function testFormulariosDoResumo(): void
+    {
+        $period = self::period(['periodo' => 'mes_anterior']);
+        $html = ReportsSummaryView::render((new ReportsSummaryService(new SpyReportsSummarySource()))->build($period), 'tok', self::TODAY);
+
+        // Histórico fiscal: GET na aba com os parâmetros que ela aceita (mes e invoiceid).
+        $this->assertMatchesRegularExpression('#<form class="nfse-resumo__search" id="nfse-resumo-historico-busca" method="get" action="addonmodules.php" role="search"><input type="hidden" name="module" value="OpenNfse" /><input type="hidden" name="action" value="relatorios" /><input type="hidden" name="tab" value="historico_fiscal" /><input type="hidden" name="mes" value="2026-11" />.*name="invoiceid"#s', $html);
+        $this->assertStringContainsString('<button type="submit" class="nfse-btn" form="nfse-resumo-historico-busca">Buscar</button>', $html);
+        $this->assertStringNotContainsString('Consultas recentes', $html);
+
+        // Exportar: a mesma exportação CSV (POST com token) da aba Emitidas, no período.
+        $this->assertStringContainsString('<input type="hidden" name="action" value="relatoriosExport" /><input type="hidden" name="token" value="tok" /><input type="hidden" name="tab" value="emitidas" /><input type="hidden" name="invoiceid" value="" /><input type="hidden" name="data_inicial" value="2026-11-01" /><input type="hidden" name="data_final" value="2026-11-30" /><input type="hidden" name="status" value="EMITIDA,CANCELADA" />', $html);
+        $this->assertSame(1, substr_count($html, 'method="post"'));
+
+        // Período: Mês anterior marcado; Personalizado abre o formulário de datas.
+        $this->assertStringContainsString('<a class="nfse-chip" href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=resumo&amp;periodo=mes_anterior" aria-current="true">Mês anterior</a>', $html);
+        $this->assertStringContainsString('<input type="hidden" name="periodo" value="personalizado" />', $html);
+        $this->assertStringContainsString('01/11 a 30/11/2026', $html);
+    }
+
+    /**
+     * O resumo só lê pela fonte: nada de API (auditoria DPS, NSU, emissão) nem de leitura da pasta de XMLs.
+     */
+    public function testResumoNaoChamaApiNemLeDisco(): void
+    {
+        $_GET = ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'resumo', 'start_auditoria' => '1', 'sync_nsu' => '1'];
+        $spy = new SpyReportsSummarySource();
+
+        ob_start();
+        (new ReportsController())->showResumo($spy, self::TODAY, 'tok');
+        $html = (string) ob_get_clean();
+
+        $this->assertStringContainsString('Resumo de dezembro de 2026', $html);
+        $methods = array_values(array_unique(array_map(static fn (string $c): string => explode(' ', $c)[0], $spy->calls)));
+        sort($methods);
+        // Só as leituras da fonte (banco); sem nota no período, nem a série por dia é lida.
+        $this->assertSame(['falhas', 'logsDoPeriodo', 'nfseFaturaNaoPaga', 'notasDoPeriodo', 'pagasSemNota', 'ultimaAuditoriaDps'], $methods);
+        // start_auditoria/sync_nsu na URL do resumo não disparam nada nem passam adiante.
+        $this->assertStringNotContainsString('start_auditoria', $html);
+        $this->assertStringNotContainsString('sync_nsu', $html);
+        $this->assertSame([], Capsule::$inserts);
+        $this->assertSame([], Capsule::$updates);
+
+        // Nenhuma classe do resumo usa API, emissão ou leitura de arquivos.
+        $root = dirname(__DIR__, 2) . '/src/';
+        $files = [
+            'Services/ReportsSummaryService.php',
+            'Services/ReportsSummarySource.php',
+            'Repositories/ReportsSummaryRepository.php',
+            'Views/ReportsSummaryView.php',
+            'Views/ReportsNav.php',
+        ];
+        $code = '';
+        foreach ($files as $file) {
+            $code .= (string) file_get_contents($root . $file);
+        }
+        $ref = new \ReflectionMethod(ReportsController::class, 'showResumo');
+        $lines = file($root . 'Controllers/ReportsController.php') ?: [];
+        $code .= implode('', array_slice($lines, $ref->getStartLine() - 1, $ref->getEndLine() - $ref->getStartLine() + 1));
+
+        $forbiddenList = [
+            'DpsApiAuditService', 'ApiAuditService', 'NfseService', 'SdkAdapter', 'StorageService', 'buildXmlAuditData',
+            'createRun', 'processRunBatch', 'syncByNsu', 'curl_', 'file_get_contents', 'scandir', 'glob(', 'opendir',
+            'is_file', 'readfile', 'fopen', 'SplFileInfo', 'DirectoryIterator',
+        ];
+        foreach ($forbiddenList as $forbidden) {
+            $this->assertStringNotContainsString($forbidden, $code, $forbidden);
+        }
+    }
+}
