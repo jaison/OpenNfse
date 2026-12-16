@@ -412,7 +412,7 @@ final class ReportsController
             ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'emitidas', 'per_page' => $perPage] + ReportsPage::periodParams($period),
             Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'Nº da fatura'], 'nfse-input--w-sm'))
             . ReportsPage::wideField('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Nome ou ID do cliente'])),
-            ReportsPage::url('emitidas', [], ReportsPage::periodParams($period)),
+            ReportsPage::url('emitidas', []),
             'Filtros das notas emitidas',
             Ui::field('Status', Ui::select('status', $statusOptions, $status, [], 'nfse-input--w-md')),
             'Status',
@@ -526,7 +526,7 @@ final class ReportsController
     /** Visões da página Falhas: visao= na URL => [rótulo, frase da aba]. */
     public const FALHAS_VISOES = [
         '' => ['Todas', 'Falhas abertas'],
-        ReportRepository::FALHA_ERRO_API => ['Erro na API', 'Sem resposta ou erro técnico'],
+        ReportRepository::FALHA_ERRO_API => ['Erro na API', 'Erro técnico, falha de envio ou validação antes do envio'],
         ReportRepository::FALHA_REJEITADA => ['Rejeitadas', 'Recusadas pela Receita'],
     ];
 
@@ -582,7 +582,7 @@ final class ReportsController
         echo ReportsPage::filters(
             ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'falhas', 'visao' => $visao] + ReportsPage::periodParams($period),
             ReportsPage::wideField('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Nome ou ID do cliente'])),
-            ReportsPage::url('falhas', [], ReportsPage::periodParams($period) + ['visao' => $visao]),
+            ReportsPage::url('falhas', []),
             'Filtros das falhas'
         );
 
@@ -594,7 +594,7 @@ final class ReportsController
         }
         echo ReportsPage::kpis([['items' => [
             ['label' => 'Falhas abertas', 'value' => ReportsPage::count($counts[''], $capped), 'sub' => 'uma linha por fatura', 'tone' => $counts[''] > 0 ? 'danger' : 'zero'],
-            ['label' => 'Erro na API', 'value' => ReportsPage::count($counts[ReportRepository::FALHA_ERRO_API], $capped), 'sub' => 'sem resposta ou erro técnico', 'tone' => $counts[ReportRepository::FALHA_ERRO_API] > 0 ? '' : 'zero'],
+            ['label' => 'Erro na API', 'value' => ReportsPage::count($counts[ReportRepository::FALHA_ERRO_API], $capped), 'sub' => 'erro técnico, falha de envio ou validação antes do envio', 'tone' => $counts[ReportRepository::FALHA_ERRO_API] > 0 ? '' : 'zero'],
             ['label' => 'Rejeitadas', 'value' => ReportsPage::count($counts[ReportRepository::FALHA_REJEITADA], $capped), 'sub' => 'recusadas pela Receita', 'tone' => $counts[ReportRepository::FALHA_REJEITADA] > 0 ? '' : 'zero'],
             [
                 'label' => 'Mais antiga',
@@ -607,7 +607,7 @@ final class ReportsController
         echo ReportsPage::fold(
             'Regra desta lista',
             'Notas com erro ou rejeitadas ainda pendentes e itens da fila com erro; uma linha por fatura, até 200 mais recentes.',
-            '<p class="nfse-rel-note">Rejeitada: nota com status REJEITADA (a Receita recusou a DPS). Erro na API: nota com status ERRO ou só o item da fila com erro, sem nota (sem resposta ou erro técnico). As contagens vêm das ' . self::FALHAS_READ . ' falhas mais recentes.</p>'
+            '<p class="nfse-rel-note">Rejeitada: nota com status REJEITADA (a Receita recusou a DPS). Erro na API: nota com status ERRO (erro técnico ou sem resposta) ou só o item da fila com erro, sem nota (falha de envio ou validação local antes do envio, por exemplo cadastro incompleto). As contagens vêm das ' . self::FALHAS_READ . ' falhas mais recentes.</p>'
         );
 
         $rowsHtml = '';
@@ -793,7 +793,7 @@ final class ReportsController
         echo ReportsPage::filters(
             ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'auditoria'] + ReportsPage::periodParams($period),
             ReportsPage::wideField('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Nome ou ID do cliente'])),
-            ReportsPage::url('auditoria', [], ReportsPage::periodParams($period)),
+            ReportsPage::url('auditoria', []),
             'Filtros das faturas pagas sem NFS-e'
         );
 
@@ -1218,12 +1218,13 @@ final class ReportsController
             'Filtros do histórico fiscal'
         );
 
-        $nCancel = (int) ($allTypes['total_cancelamentos'] ?? 0);
+        // Os KPIs seguem o tipo filtrado (como antes); só as abas mostram todos os tipos.
+        $nCancel = (int) ($summary['total_cancelamentos'] ?? 0);
         echo ReportsPage::kpis([['items' => [
-            ['label' => 'Documentos no período', 'value' => (int) ($allTypes['total_docs'] ?? 0)],
-            ['label' => 'Emissões', 'value' => (int) ($allTypes['total_emissoes'] ?? 0)],
+            ['label' => 'Documentos no período', 'value' => (int) ($summary['total_docs'] ?? 0)],
+            ['label' => 'Emissões', 'value' => (int) ($summary['total_emissoes'] ?? 0)],
             ['label' => 'Cancelamentos', 'value' => $nCancel, 'tone' => $nCancel > 0 ? 'canceled' : ''],
-            ['label' => 'Snapshots legado', 'value' => (int) ($allTypes['total_snapshots'] ?? 0), 'sub' => 'registros de antes do histórico'],
+            ['label' => 'Snapshots legado', 'value' => (int) ($summary['total_snapshots'] ?? 0), 'sub' => 'registros de antes do histórico'],
         ]]]);
 
         echo ReportsPage::fold(
@@ -1494,6 +1495,8 @@ final class ReportsController
         }
         $runBody .= '<div id="dps-audit-retry-state" class="nfse-rel-hint"' . ($isRunning ? '' : ' hidden') . '></div>';
         $runBody .= '<div id="dps-audit-last-error" class="nfse-rel-error"' . ($lastRunError !== '' ? '' : ' hidden') . '>' . Ui::h($lastRunError) . '</div>';
+        // Nova execução: o mesmo form GET (start_auditoria=1), junto da execução atual.
+        $runBody .= '<div class="nfse-actions nfse-relcallout__actions">' . $startButton . '</div>';
         $runBody .= '</div>';
         echo Ui::callout($isRunning ? 'info' : ($lastRunError !== '' ? 'warn' : 'ok'), 'Execução assíncrona #' . $runId, '', $runBody);
 
@@ -1549,11 +1552,12 @@ final class ReportsController
         ];
         $gapFirst = $gapTotal > 0 ? (($gapPage - 1) * $gapPerPage + 1) : 0;
         $gapLast = min(($gapPage - 1) * $gapPerPage + count($gapRows), $gapTotal);
-        echo ReportsPage::tableCard(
+        // Ordem de antes: DPS conferidas primeiro, lacunas depois.
+        $gapCard = ReportsPage::tableCard(
             'Lacunas na sequência DPS',
             ReportsPage::count($gapTotal),
             $gapTotal > 0 ? 'warn' : 'ok',
-            $startButton,
+            '',
             [['Seq.', 'nfse-num'], 'ID DPS esperado', 'Classificação', ['Evidências', 'nfse-num'], 'Leitura'],
             $gapHtml,
             ['Nenhuma lacuna na sequência das DPS do período', 'A numeração das DPS do mês não tem saltos.'],
@@ -1602,6 +1606,7 @@ final class ReportsController
             ReportsPage::footer(Ui::rangeText($dpsFirst, $dpsLast, $dpsTotal, 'DPS') . ($dpsTotal > 0 ? ' (100 por página)' : ''), '', $this->pagedPager($baseDpsParams, $dpsPage, $dpsPages, 'dps_page')),
             'nfse-dps-conferencia'
         );
+        echo $gapCard;
 
         if ($status === 'running' || $status === 'pending') {
             $ajaxBaseUrl = 'addonmodules.php?' . http_build_query([
@@ -1962,14 +1967,15 @@ final class ReportsController
         };
 
         // Contagem por tipo: no período, pela faixa de ids (chave primária, como periodSummary); em
-        // "Todas as datas", um GROUP BY tipo que substitui o DISTINCT tipo que a tela já fazia.
+        // "Todas as datas", um GROUP BY tipo na tabela, que também dá a lista de tipos do filtro.
         $logRepo = new LogRepository();
         $idRange = null;
         $typeCounts = [];
+        $tipoOptions = [];
         $latest = null;
         try {
             if ($period['key'] !== 'todas') {
-                $idRange = $logRepo->periodIdRange($dataInicial !== '' ? $dataInicial : '1970-01-01', $dataFinal !== '' ? $dataFinal : $today);
+                $idRange = $logRepo->periodIdRange($dataInicial, $dataFinal !== '' ? $dataFinal : $today);
             }
             $typeCounts = $logRepo->countByType($idRange);
             if ($idRange === null) {
@@ -1980,7 +1986,12 @@ final class ReportsController
         } catch (\Throwable $e) {
             $typeCounts = [];
         }
-        $tipoOptions = array_keys($typeCounts);
+        try {
+            // O filtro "Tipo exato" lista todos os tipos distintos da tabela, como antes.
+            $tipoOptions = $idRange === null && $typeCounts !== [] ? array_keys($typeCounts) : $logRepo->distinctTypes();
+        } catch (\Throwable $e) {
+            $tipoOptions = [];
+        }
         if ($tipoFilter !== '' && !in_array($tipoFilter, $tipoOptions, true)) {
             $tipoOptions[] = $tipoFilter;
         }
@@ -2045,7 +2056,7 @@ final class ReportsController
             ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'logs', 'grupo' => $grupo] + ReportsPage::periodParams($period),
             Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'ID da fatura'], 'nfse-input--w-sm'))
             . ReportsPage::wideField('Buscar em request/response', Ui::input('q', $qFilter, 'text', ['placeholder' => 'Texto no request ou response'])),
-            ReportsPage::url('logs', [], ReportsPage::periodParams($period) + ['grupo' => $grupo]),
+            ReportsPage::url('logs', []),
             'Filtros dos logs',
             Ui::field('Tipo exato', Ui::select('tipo', $tipoSelect, $tipoFilter, [], 'nfse-input--w-md')),
             'Tipo exato',
@@ -2061,7 +2072,7 @@ final class ReportsController
         $totalPeriod = (int) $groupCounts[''];
         echo ReportsPage::kpis([['items' => [
             ['label' => $period['key'] === 'todas' ? 'Registros' : 'Registros no período', 'value' => $totalPeriod, 'sub' => 'todos os tipos'],
-            ['label' => 'Registros de erro', 'value' => $errorCount, 'sub' => 'tipos terminados em _ERROR ou _ERRO', 'tone' => $errorCount > 0 ? 'danger' : ''],
+            ['label' => 'Registros de erro', 'value' => $errorCount, 'sub' => 'tipos com ERRO, ERROR, FALHA ou FAIL', 'tone' => $errorCount > 0 ? 'danger' : ''],
             ['label' => 'Último registro', 'value' => $latestValue, 'sub' => $latestSub],
         ]]]);
 

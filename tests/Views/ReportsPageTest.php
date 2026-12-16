@@ -185,4 +185,14 @@ final class ReportsPageTest extends TestCase
         $this->assertStringStartsWith('<details class="nfse-card nfse-relfold"><summary', $fold);
         $this->assertStringNotContainsString(' open', $fold);
     }
+
+    public function testPersonalizadoAceitaDataFinalDepoisDeHoje(): void
+    {
+        // Fim do mês (31/12) depois de hoje (16/12): sem max no campo, o formulário envia.
+        $period = ['key' => 'personalizado', 'start' => '2026-12-01', 'end' => '2026-12-31'];
+        $html = ReportsPage::rangePicker('emitidas', $period, ['mes_atual', 'personalizado'], [], '2026-12-16');
+
+        $this->assertStringContainsString('name="data_final" value="2026-12-31" required>', $html);
+        $this->assertStringNotContainsString(' max=', $html);
+    }
 }

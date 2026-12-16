@@ -52,7 +52,7 @@ final class NfseNaoPagasReportController
             ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => self::TAB] + ReportsPage::periodParams($period),
             Ui::field('Situação da nota', Ui::select('situacao', self::SITUACOES, $filters['situacao'], [], 'nfse-input--w-md'))
             . ReportsPage::wideField('Cliente', Ui::input('cliente', $filters['cliente'], 'text', ['placeholder' => 'Nome ou ID do cliente'])),
-            ReportsPage::url(self::TAB, [], ReportsPage::periodParams($period)),
+            ReportsPage::url(self::TAB, []),
             'Filtros das NFS-e de faturas não pagas'
         );
 

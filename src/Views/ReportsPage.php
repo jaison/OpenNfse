@@ -223,7 +223,7 @@ final class ReportsPage
                 }
                 $html .= Ui::hidden($hidden);
                 $html .= '<label class="nfse-field">Data inicial<input class="nfse-input" type="date" name="data_inicial" value="' . Ui::h((string) $period['start']) . '" required></label>';
-                $html .= '<label class="nfse-field">Data final<input class="nfse-input" type="date" name="data_final" value="' . Ui::h((string) $period['end']) . '" max="' . Ui::h($today) . '" required></label>';
+                $html .= '<label class="nfse-field">Data final<input class="nfse-input" type="date" name="data_final" value="' . Ui::h((string) $period['end']) . '" required></label>';
                 $html .= '<button class="nfse-btn nfse-btn--primary" type="submit">Aplicar</button>';
                 $html .= '</form></details>';
                 continue;

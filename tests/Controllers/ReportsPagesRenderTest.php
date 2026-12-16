@@ -157,6 +157,8 @@ final class ReportsPagesRenderTest extends TestCase
         $this->assertStringContainsString('<div class="nfse-relkpi__label">Mais antiga</div><div class="nfse-relkpi__value">14/12</div><div class="nfse-relkpi__sub">fatura #102</div>', $html);
         $this->assertSame(1, substr_count($html, '>Rejeitada</span>'));
         $this->assertSame(2, substr_count($html, '>Erro na API</span></td>'));
+        $this->assertStringContainsString('<span class="nfse-reltabs__desc">Erro técnico, falha de envio ou validação antes do envio</span>', $html);
+        $this->assertStringContainsString('falha de envio ou validação local antes do envio', $html);
         $this->assertStringContainsString('<details class="nfse-card nfse-relfold"><summary class="nfse-relfold__summary"><span class="nfse-relfold__title">Regra desta lista</span>', $html);
 
         self::falhasRows();
@@ -213,8 +215,10 @@ final class ReportsPagesRenderTest extends TestCase
 
     public function testHistoricoTemAbasPorTipoNoMesEscolhido(): void
     {
+        // Primeira linha: a consulta sem tipo (abas); a segunda só casa com tipo_registro=CANCELAMENTO (KPIs).
         Capsule::$rows['mod_opennfse_notas_history as h'] = [
-            (object) ['total_docs' => 9, 'total_emissoes' => 7, 'total_cancelamentos' => 2, 'total_snapshots' => 0],
+            (object) ['h.tipo_registro' => 'TODOS', 'total_docs' => 9, 'total_emissoes' => 7, 'total_cancelamentos' => 2, 'total_snapshots' => 0],
+            (object) ['h.tipo_registro' => 'CANCELAMENTO', 'total_docs' => 2, 'total_emissoes' => 0, 'total_cancelamentos' => 2, 'total_snapshots' => 0],
         ];
         $html = self::render('historico_fiscal', ['mes' => '2026-10', 'tipo_registro' => 'CANCELAMENTO', 'invoiceid' => '55', 'page' => '2']);
 
@@ -231,6 +235,9 @@ final class ReportsPagesRenderTest extends TestCase
         $this->assertStringContainsString('Consulta: este relatório não tem exportação', $html);
         $this->assertStringContainsString('<span class="nfse-reltabs__label">Cancelamentos</span><span class="nfse-badge nfse-badge--cancelada">2</span>', $html);
         $this->assertStringContainsString('<span class="nfse-reltabs__label">Todos</span><span class="nfse-badge nfse-badge--neutro">9</span>', $html);
+        // KPIs seguem o tipo filtrado.
+        $this->assertMatchesRegularExpression('/Documentos no período<\/div><div class="nfse-relkpi__value">2</', $html);
+        $this->assertMatchesRegularExpression('/Emissões<\/div><div class="nfse-relkpi__value[^"]*">0</', $html);
     }
 
     public function testPastaDeXmlsNaoLeODiscoNaAbaDps(): void
@@ -268,6 +275,16 @@ final class ReportsPagesRenderTest extends TestCase
         $this->assertStringNotContainsString('dps_audit_action', $html);
         $this->assertStringContainsString('id="dps-audit-progress-bar"', $html);
         $this->assertStringContainsString('<div class="nfse-relpage__eyebrow">DPS × API · execução #14 (02/12)</div>', $html);
+        // Ordem antiga das tabelas e botão no bloco da execução, fora das tabelas.
+        $dps = strpos($html, '>DPS conferidas na API</h3>');
+        $gap = strpos($html, '>Lacunas na sequência DPS</h3>');
+        $button = strpos($html, 'name="start_auditoria"');
+        $this->assertNotFalse($dps);
+        $this->assertNotFalse($gap);
+        $this->assertLessThan($gap, $dps);
+        $this->assertGreaterThan(strpos($html, 'id="dps-audit-progress-text"'), $button);
+        $this->assertLessThan($dps, $button);
+        $this->assertStringNotContainsString('name="start_auditoria"', substr($html, $dps));
     }
 
     public function testLogsAgrupaTiposEContaErros(): void
@@ -313,6 +330,32 @@ final class ReportsPagesRenderTest extends TestCase
         $this->assertStringNotContainsString('nfse-badge', $m[0]);
     }
 
+    public function testLogsTipoExatoListaTodosOsTiposNoPeriodo(): void
+    {
+        // Linhas sem id: a faixa do período sai vazia (sem contagens), mas o filtro lista todos os tipos distintos.
+        Capsule::$rows['mod_opennfse_logs'] = [
+            (object) ['tipo' => 'CONSULTA_FALHA_TEMPORARIA'],
+            (object) ['tipo' => 'EMISSAO_OK'],
+            (object) ['tipo' => 'UPDATER_VERIFY_FAIL'],
+        ];
+        $html = self::render('logs', ['periodo' => 'mes_atual']);
+
+        foreach (['CONSULTA_FALHA_TEMPORARIA', 'EMISSAO_OK', 'UPDATER_VERIFY_FAIL'] as $tipo) {
+            $this->assertStringContainsString('<option value="' . $tipo . '">' . $tipo . '</option>', $html);
+        }
+        $this->assertStringContainsString('tipos com ERRO, ERROR, FALHA ou FAIL', $html);
+    }
+
+    public function testLogsSemDataInicialNaoProcuraOInicio(): void
+    {
+        Capsule::$rows['mod_opennfse_logs'] = [(object) ['id' => 50]];
+        $repo = new LogRepository();
+
+        // Sem data inicial, nenhum limite inferior: a consulta do "antes" (que devolveria 50) não roda.
+        $this->assertSame([0, 50], $repo->periodIdRange('', '2026-12-31'));
+        $this->assertSame([50, 50], $repo->periodIdRange('2026-12-01', '2026-12-31'));
+    }
+
     public function testGruposDeLogsPorPrefixo(): void
     {
         $this->assertSame('emissao', LogRepository::groupOf('DPS_ID_RESERVADO'));
@@ -324,7 +367,12 @@ final class ReportsPagesRenderTest extends TestCase
         $this->assertSame('fila', LogRepository::groupOf('QUEUE_ERROR'));
         $this->assertSame('', LogRepository::groupOf('NFSE_ALERTA_ERRO'));
         $this->assertTrue(LogRepository::isErrorType('NFSE_ALERTA_ERRO'));
+        $this->assertTrue(LogRepository::isErrorType('QUEUE_ERROR'));
+        $this->assertTrue(LogRepository::isErrorType('CONSULTA_FALHA_TEMPORARIA'));
+        $this->assertTrue(LogRepository::isErrorType('UPDATER_VERIFY_FAIL'));
+        $this->assertFalse(LogRepository::isErrorType('NOTA_FALHA_RESOLVIDA'));
         $this->assertFalse(LogRepository::isErrorType('ERRORS_SEEN'));
+        $this->assertFalse(LogRepository::isErrorType('EMISSAO_OK'));
         $this->assertSame('', ReportsController::logsGrupo('inexistente'));
 
         $q = new class {
@@ -351,6 +399,20 @@ final class ReportsPagesRenderTest extends TestCase
         };
         LogRepository::applyGroupFilter($q, 'email_pdf');
         $this->assertSame([['l.tipo', 'like', 'EMAIL\\_%'], ['l.tipo', 'like', 'DANFSE\\_%']], $q->likes);
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function abasComLimparPadrao(): array
+    {
+        return ['emitidas' => ['emitidas'], 'falhas' => ['falhas'], 'logs' => ['logs'], 'auditoria' => ['auditoria'], 'nfse_nao_pagas' => ['nfse_nao_pagas']];
+    }
+
+    /** @dataProvider abasComLimparPadrao */
+    public function testLimparVoltaAoPadraoDaAbaSemPeriodo(string $tab): void
+    {
+        $html = self::render($tab, ['data_inicial' => '2026-10-05', 'data_final' => '2026-10-20', 'cliente' => 'Ana', 'visao' => 'rejeitadas', 'grupo' => 'fila']);
+
+        $this->assertStringContainsString('<a class="nfse-btn nfse-btn--ghost" href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=' . $tab . '">Limpar</a>', $html);
     }
 
     public function testFalhaTipo(): void

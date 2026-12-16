@@ -433,7 +433,7 @@ final class ReportRepository
         return self::falhasPorFatura($notas, $queues, $limit);
     }
 
-    /** Tipo de falha "Rejeitada" (recusada pela Receita) e "Erro na API" (sem resposta ou erro técnico). */
+    /** Tipo de falha "Rejeitada" (recusada pela Receita) e "Erro na API" (erro técnico, falha de envio ou validação antes do envio). */
     public const FALHA_REJEITADA = 'rejeitadas';
     public const FALHA_ERRO_API = 'erro_api';
 

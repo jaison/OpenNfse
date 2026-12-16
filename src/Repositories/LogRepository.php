@@ -110,7 +110,7 @@ final class LogRepository
     /**
      * Faixa de ids de um período (Y-m-d, dias inteiros), pelo mesmo raciocínio de periodSummary(): o id
      * cresce com created_at. Devolve [id antes do início, último id até o fim]; vazio quando o primeiro
-     * é >= o segundo.
+     * é >= o segundo. Início '' = sem limite inferior (0).
      *
      * @return array{0: int, 1: int}
      */
@@ -126,6 +126,10 @@ final class LogRepository
             return [0, 0];
         }
 
+        if ($start === '') {
+            // Sem data inicial: sem limite inferior (nada de procurar o "antes" na tabela inteira).
+            return [0, $lastId];
+        }
         $before = Capsule::table('mod_opennfse_logs')
             ->select(['id'])
             ->where('created_at', '<', $start . ' 00:00:00')
@@ -161,12 +165,22 @@ final class LogRepository
         return '';
     }
 
-    /** Tipo que registra um erro: termina em _ERROR ou _ERRO (QUEUE_ERROR, DANFSE_PDF_ERROR, NFSE_ALERTA_ERRO...). */
+    /** Partes do tipo (separadas por _) que marcam um erro ou falha. */
+    public const ERROR_PARTS = ['ERROR', 'ERRO', 'FAIL', 'FAILED', 'FALHA'];
+
+    /**
+     * Tipo que registra um erro ou falha: alguma parte do nome (separada por _) é ERROR, ERRO, FAIL, FAILED
+     * ou FALHA (QUEUE_ERROR, NFSE_ALERTA_ERRO, UPDATER_VERIFY_FAIL, CONSULTA_FALHA_TEMPORARIA...). Tipos que
+     * registram a resolução (terminados em _RESOLVIDA ou _RESOLVIDO, como NOTA_FALHA_RESOLVIDA) não contam.
+     */
     public static function isErrorType(string $tipo): bool
     {
         $tipo = strtoupper(trim($tipo));
+        if (str_ends_with($tipo, '_RESOLVIDA') || str_ends_with($tipo, '_RESOLVIDO')) {
+            return false;
+        }
 
-        return str_ends_with($tipo, '_ERROR') || str_ends_with($tipo, '_ERRO');
+        return array_intersect(explode('_', $tipo), self::ERROR_PARTS) !== [];
     }
 
     /**
@@ -238,5 +252,23 @@ final class LogRepository
             'created_at' => (string) ($r->created_at ?? ''),
             'invoiceid' => (int) ($r->invoiceid ?? 0),
         ] : null;
+    }
+
+    /**
+     * Todos os tipos distintos da tabela, como a tela de Logs sempre listou no filtro de tipo.
+     *
+     * @return array<int, string>
+     */
+    public function distinctTypes(int $limit = 200): array
+    {
+        $out = [];
+        foreach (Capsule::table('mod_opennfse_logs')->select('tipo')->distinct()->orderBy('tipo', 'asc')->limit($limit)->get() as $r) {
+            $tipo = trim((string) ($r->tipo ?? ''));
+            if ($tipo !== '') {
+                $out[] = $tipo;
+            }
+        }
+
+        return $out;
     }
 }
