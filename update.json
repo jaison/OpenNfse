@@ -1,12 +1,12 @@
 {
   "module": "OpenNfse",
-  "latest_version": "1.0.17",
-  "release_date": "2026-12-07",
-  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.17",
-  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.17",
-  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.17/OpenNfse-1.0.17.zip",
-  "package_sha256": "3aca07da3a7731ab8d1a8eb2c7998661be2caac0f16ef9c428b39792f01d8ce0",
+  "latest_version": "1.0.18",
+  "release_date": "2026-12-16",
+  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.18",
+  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.18",
+  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.18/OpenNfse-1.0.18.zip",
+  "package_sha256": "da7eea0cd697ceb5b865b49bd3094e7fd8add30504fe118f6117c2da7c2bc0dc",
   "minimum_whmcs": "8.13.0",
   "minimum_php": "8.1",
-  "message": "Leiaute da DPS detectado automaticamente: no modo Automático, se a SEFIN recusar a DPS com E1235 por leiaute, o addon passa a usar o leiaute que ela aceita e reenvia a mesma DPS uma vez, nos dois sentidos, sem depender da data da NT 009. Reemitir NFS-e de nota recusada mantém o número da DPS, sem lacuna. Quem forçou \"Pré-NT 009\" em 07/12 pode voltar \"Leiaute da DPS\" para Automático. Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.17.zip do release."
+  "message": "Leiaute NT 009 v1.02 (pacote 20261208) e Relatórios reorganizados: nova página Resumo no estilo do Dashboard, páginas internas com abas e o Fechamento contábil com o ZIP de XMLs do mês anterior a um clique, registrando quem baixou. Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.18.zip do release."
 }
