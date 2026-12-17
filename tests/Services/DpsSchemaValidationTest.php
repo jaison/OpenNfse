@@ -75,7 +75,10 @@ final class DpsSchemaValidationTest extends TestCase
             }
         }
 
-        return $destino . '/DPS_v1.01.xsd';
+        $dps = glob($destino . '/DPS_v*.xsd') ?: [];
+        self::assertCount(1, $dps, 'DPS_v*.xsd ausente ou repetido no pacote ' . $pacote);
+
+        return $dps[0];
     }
 
     /** @return string[] erros do libxml (vazio = válido) */
@@ -182,6 +185,7 @@ final class DpsSchemaValidationTest extends TestCase
         return [
             'pré-NT 009' => [DpsLayoutService::MODE_PRE_NT009, DpsLayoutService::SCHEMA_PRE_NT009],
             'NT 009 Release 2' => [DpsLayoutService::MODE_NT009, DpsLayoutService::SCHEMA_NT009],
+            'NT 009 v1.02' => [DpsLayoutService::MODE_NT009_V102, DpsLayoutService::SCHEMA_NT009_V102],
         ];
     }
 
@@ -237,7 +241,7 @@ final class DpsSchemaValidationTest extends TestCase
         $xml = self::xmlFor($this->build($this->config($modo), $cliente, ''));
 
         self::assertValidAgainst($xml, $pacote);
-        if ($pacote === DpsLayoutService::SCHEMA_NT009) {
+        if ($pacote !== DpsLayoutService::SCHEMA_PRE_NT009) {
             self::assertStringContainsString('<vFatura>149.90</vFatura>', $xml);
             self::assertStringNotContainsString('vServMoeda', $xml);
         } else {
@@ -312,15 +316,39 @@ final class DpsSchemaValidationTest extends TestCase
         self::assertStringStartsWith('2026-12-06T23:58:30', (string) $dps->infDps->dataEmissao);
     }
 
-    public function testHomologationUsesRelease2Now(): void
+    public function testHomologationUsesV102Now(): void
     {
         [$cliente, $doc] = self::tomadores()['PF sem endereço'];
-        $dps = $this->build($this->config(DpsLayoutService::MODE_AUTO), $cliente, $doc, self::at('2026-11-30T10:00:00-03:00'));
+        $dps = $this->build($this->config(DpsLayoutService::MODE_AUTO), $cliente, $doc, self::at('2026-12-10T10:00:00-03:00'));
 
-        self::assertSame(DpsLayoutService::SCHEMA_NT009, DpsLayoutService::schemaForDps($dps));
+        self::assertSame('1.02', $dps->versao);
+        self::assertSame(DpsLayoutService::LAYOUT_NT009_V102, DpsLayoutService::layoutFromDps($dps));
+        self::assertSame(DpsLayoutService::SCHEMA_NT009_V102, DpsLayoutService::schemaForDps($dps));
         $xml = self::xmlFor($dps);
+        self::assertStringStartsWith('<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">', $xml);
         self::assertStringContainsString('<tpAmb>2</tpAmb>', $xml);
-        self::assertValidAgainst($xml, DpsLayoutService::SCHEMA_NT009);
+        self::assertValidAgainst($xml, DpsLayoutService::SCHEMA_NT009_V102);
+        // A 1.02 não passa no pacote 20261124 (TVerNFSe 1.00|1.01) e vice-versa.
+        self::assertNotSame([], self::schemaErrors($xml, DpsLayoutService::SCHEMA_NT009));
+    }
+
+    public function testV101IsRejectedByPackage20261208(): void
+    {
+        [$cliente, $doc] = self::tomadores()['PF sem endereço'];
+        $xml = self::xmlFor($this->build($this->config(DpsLayoutService::MODE_NT009), $cliente, $doc));
+
+        $erros = implode("\n", self::schemaErrors($xml, DpsLayoutService::SCHEMA_NT009_V102));
+        self::assertStringContainsString('versao', $erros);
+    }
+
+    public function testProductionAutoStaysOnV101AfterDecemberEighth(): void
+    {
+        [$cliente, $doc] = self::tomadores()['PF sem endereço'];
+        $config = $this->config(DpsLayoutService::MODE_AUTO, ['environment' => 'producao']);
+        $dps = $this->build($config, $cliente, $doc, self::at('2026-12-10T10:00:00-03:00'));
+
+        self::assertSame('1.01', $dps->versao);
+        self::assertSame(DpsLayoutService::SCHEMA_NT009, DpsLayoutService::schemaForDps($dps));
     }
 
     public function testManualOverrideStillWins(): void

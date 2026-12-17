@@ -44,6 +44,12 @@ final class AdminTopNav
             . 'li[data-opennfse-state="warn"]>#Menu-OpenNfse .opennfse-topnav-dot,'
             . 'li[data-opennfse-state="danger"]>#Menu-OpenNfse .opennfse-topnav-dot{display:none}'
             . 'li[data-opennfse-state="danger"] .opennfse-topnav-estado{color:var(--opennfse-nav-danger)!important;font-weight:600}'
+            // No hover/foco o tema (blend) pinta o fundo de azul escuro: o "Ver N falhas" fica branco para ser legível.
+            . 'li[data-opennfse-state="danger"] .opennfse-topnav-estado:hover,'
+            . 'li[data-opennfse-state="danger"] .opennfse-topnav-estado:focus,'
+            . 'li[data-opennfse-state="danger"] .opennfse-topnav-estado:focus-visible,'
+            . 'li[data-opennfse-state="danger"] li:hover>.opennfse-topnav-estado,'
+            . 'li[data-opennfse-state="danger"] li:focus-within>.opennfse-topnav-estado{color:var(--opennfse-nav-on)!important}'
             . 'li[data-opennfse-state="warn"] .opennfse-topnav-estado{font-weight:600}'
             . '#Menu-OpenNfse .opennfse-topnav-update{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;'
             . 'margin:0 2px;border-radius:50%;vertical-align:middle;background:var(--opennfse-nav-update);color:var(--opennfse-nav-on);cursor:pointer}'

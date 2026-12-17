@@ -44,7 +44,7 @@ final class AdminNavTest extends TestCase
         $this->assertStringContainsString('<nav class="nfse-navbar__tabs" aria-label="Seções do OpenNfse">', $html);
         $this->assertStringContainsString('<a class="nfse-tab" href="addonmodules.php?module=OpenNfse&amp;action=dashboard"><svg', $html);
         $this->assertStringContainsString('<a class="nfse-tab" href="addonmodules.php?module=OpenNfse&amp;action=fila" aria-current="page"><svg', $html);
-        $this->assertStringContainsString('<a class="nfse-tab" href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=emitidas"><svg', $html);
+        $this->assertStringContainsString('<a class="nfse-tab" href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=resumo"><svg', $html);
         $this->assertStringContainsString('<a class="nfse-tab" href="addonmodules.php?module=OpenNfse&amp;action=config"><svg', $html);
         $this->assertSame(1, substr_count($html, 'aria-current="page"'));
         foreach (['Dashboard', 'Fila', 'Relatórios', 'Configurações'] as $label) {
@@ -169,7 +169,7 @@ final class AdminNavTest extends TestCase
         $defaults = [
             'dashboard' => ['Visão geral', ''],
             'fila' => ['Fila', 'Itens de emissão e consulta'],
-            'relatorios' => ['Relatórios', 'Notas, cancelamentos e exportações'],
+            'relatorios' => ['Relatórios', 'Notas, falhas, conferências e exportações'],
             'config' => ['Configurações', 'Certificado, prestador e processamento'],
         ];
         foreach ($defaults as $tab => [$title, $subtitle]) {
@@ -229,8 +229,9 @@ final class AdminNavTest extends TestCase
 
     public function testRenderTabsNeverBreaksWhenTheQueueQueryFails(): void
     {
-        // O stub do Capsule não tem raw()/groupBy(): a consulta da fila falha, e a barra sai sem o estado.
+        // A consulta da fila (get()) falha, e a barra sai sem o estado.
         Capsule::$rows['mod_opennfse_config'] = [(object) ['id' => 1, 'cron_last_run_at' => '', 'cron_last_source' => '']];
+        Capsule::$getError = new \RuntimeException('falha simulada da consulta da fila');
         $controller = new class () {
             use AdminHelpersTrait;
         };

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "b9bd279078e5fa479fbad2311be0f914",
+    "content-hash": "3ca414456205aa348a9d417fcdb5c901",
     "packages": [
         {
             "name": "guzzlehttp/guzzle",
@@ -339,16 +339,16 @@
         },
         {
             "name": "nfse-nacional/nfse-php",
-            "version": "v1.27.0-beta",
+            "version": "v1.28.0-beta",
             "source": {
                 "type": "git",
                 "url": "https://github.com/nfse-nacional/nfse-php.git",
-                "reference": "03781dd3d1f1314f41f5a36bc43bb8d4093e9d7e"
+                "reference": "e6d24392859b92c2595954f7605b0dd7cb41ff95"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/nfse-nacional/nfse-php/zipball/03781dd3d1f1314f41f5a36bc43bb8d4093e9d7e",
-                "reference": "03781dd3d1f1314f41f5a36bc43bb8d4093e9d7e",
+                "url": "https://api.github.com/repos/nfse-nacional/nfse-php/zipball/e6d24392859b92c2595954f7605b0dd7cb41ff95",
+                "reference": "e6d24392859b92c2595954f7605b0dd7cb41ff95",
                 "shasum": ""
             },
             "require": {
@@ -398,9 +398,9 @@
             ],
             "support": {
                 "issues": "https://github.com/nfse-nacional/nfse-php/issues",
-                "source": "https://github.com/nfse-nacional/nfse-php/tree/v1.27.0-beta"
+                "source": "https://github.com/nfse-nacional/nfse-php/tree/v1.28.0-beta"
             },
-            "time": "2026-11-30T02:09:32+00:00"
+            "time": "2026-12-10T21:05:56+00:00"
         },
         {
             "name": "psr/http-client",

@@ -13,6 +13,9 @@ final class Capsule
     /** @var array<string, array<int, object>> */
     public static array $rows = [];
 
+    /** @var array<string, array<int, array{0: string, 1: array<int, mixed>}>> chamadas a whereNotIn, por tabela */
+    public static array $whereNotIns = [];
+
     public static function table(string $name): CapsuleQueryStub
     {
         return new CapsuleQueryStub($name);
@@ -83,6 +86,7 @@ final class Capsule
         self::$updateResult = 0;
         self::$whereClosures = [];
         self::$wheres = [];
+        self::$whereNotIns = [];
         self::$rows = [];
         self::$statements = [];
         self::$columns = [];
@@ -91,6 +95,9 @@ final class Capsule
         self::$schemaCalls = 0;
         CapsuleQueryStub::$selectRaws = [];
         CapsuleQueryStub::$whereRaws = [];
+        CapsuleConnectionStub::$pdo = null;
+        CapsuleConnectionStub::$selectRows = [];
+        CapsuleConnectionStub::$selects = [];
         if (class_exists(\OpenNfse\Repositories\LedgerCreditRepository::class)) {
             \OpenNfse\Repositories\LedgerCreditRepository::forgetColumnCache();
         }
@@ -140,6 +147,14 @@ final class CapsuleQueryStub
         return $this;
     }
 
+    /** Só grava a chamada (coluna e valores) em Capsule::$whereNotIns. */
+    public function whereNotIn(string $column, array $values): self
+    {
+        Capsule::$whereNotIns[$this->table][] = [$column, $values];
+
+        return $this;
+    }
+
     public function whereNull(...$args): self
     {
         return $this;
@@ -176,6 +191,52 @@ final class CapsuleQueryStub
     public function distinct(): self
     {
         return $this;
+    }
+
+    public function groupBy(...$args): self
+    {
+        return $this;
+    }
+
+    public function orderByRaw(...$args): self
+    {
+        return $this;
+    }
+
+    public function leftJoin(...$args): self
+    {
+        return $this;
+    }
+
+    public function whereNotNull(...$args): self
+    {
+        return $this;
+    }
+
+    public function whereNotExists(...$args): self
+    {
+        return $this;
+    }
+
+    public function whereBetween(...$args): self
+    {
+        return $this;
+    }
+
+    public function orWhere(...$args): self
+    {
+        return $this;
+    }
+
+    public function offset(...$args): self
+    {
+        return $this;
+    }
+
+    /** Quantidade de linhas da tabela (ignora os filtros). */
+    public function count(...$args): int
+    {
+        return count(Capsule::$rows[$this->table] ?? []);
     }
 
     /** Primeira linha compatível com as igualdades simples do where(). */
@@ -250,6 +311,28 @@ final class CapsuleQueryStub
 
 final class CapsuleConnectionStub
 {
+    /** Banco real opcional (SQLite em memória) para testes de consultas cruas com select(). */
+    public static ?\PDO $pdo = null;
+
+    /** @var array<int, object> resposta de select() sem $pdo */
+    public static array $selectRows = [];
+
+    /** @var array<int, string> SQL recebido por select() */
+    public static array $selects = [];
+
+    /** @return array<int, object> */
+    public function select(string $sql, array $bindings = []): array
+    {
+        self::$selects[] = $sql;
+        if (self::$pdo === null) {
+            return self::$selectRows;
+        }
+        $stmt = self::$pdo->prepare($sql);
+        $stmt->execute($bindings);
+
+        return $stmt->fetchAll(\PDO::FETCH_OBJ);
+    }
+
     public function transaction(callable $callback): mixed
     {
         return $callback();

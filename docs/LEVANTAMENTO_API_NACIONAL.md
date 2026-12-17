@@ -77,20 +77,22 @@ A NT 009 mudou o leiaute da DPS. O `DpsLayoutService` decide qual leiaute usar a
 
 | Modo (`dps_leiaute`) | Leiaute enviado |
 |---|---|
-| `auto` (padrão) | Homologação: NT 009. Produção: Pré-NT 009 até 06/12/2026 e NT 009 a partir de 07/12/2026 00:00 (horário de Brasília, `2026-12-07T00:00:00-03:00`). |
+| `auto` (padrão) | Homologação: NT 009 v1.02 (a produção restrita recusa 1.00 e 1.01 desde 08/12/2026). Produção: Pré-NT 009 até 06/12/2026 e NT 009 a partir de 07/12/2026 00:00 (horário de Brasília, `2026-12-07T00:00:00-03:00`). |
 | `pre_nt009` | Sempre o leiaute anterior à NT 009. |
-| `nt009` | Sempre o leiaute da NT 009. |
+| `nt009` | Sempre o leiaute da NT 009 (versão 1.01). |
+| `nt009_v102` | Sempre o leiaute da NT 009 na versão 1.02. Em produção a 1.02 só é aceita nos endpoints v2 da SEFIN, que o módulo ainda não usa. |
 
 Diferenças entre os leiautes:
 
-| | Pré-NT 009 | NT 009 (Release 2) |
-|---|---|---|
-| Pacote de esquemas da SDK | `20260209` | `20261124` |
-| Atributo `versao` da DPS | `1.00` | `1.01` |
-| `infDPS/finNFSe` | não enviado | `0` (NFS-e regular), depois de `tpEmit` |
-| `infDPS/indDest` | não enviado | `0` (destinatário é o tomador), depois de `toma`; sem grupo `dest` |
-| Posição de `cServ/xDescServ` | antes de `cNBS` | depois de `cNBS` (e de `cIntContrib`, quando houver) |
-| Valor na moeda do tomador no exterior | `comExt/vServMoeda` | `comExt/vFatura` |
+| | Pré-NT 009 | NT 009 (Release 2) | NT 009 v1.02 |
+|---|---|---|---|
+| Pacote de esquemas da SDK | `20260209` | `20261124` | `20261208` |
+| Atributo `versao` da DPS | `1.00` | `1.01` | `1.02` |
+| `versao` do pedido de evento (cancelamento) | `1.01` | `1.01` | `1.02` |
+| `infDPS/finNFSe` | não enviado | `0` (NFS-e regular), depois de `tpEmit` | igual à NT 009 |
+| `infDPS/indDest` | não enviado | `0` (destinatário é o tomador), depois de `toma`; sem grupo `dest` | igual à NT 009 |
+| Posição de `cServ/xDescServ` | antes de `cNBS` | depois de `cNBS` (e de `cIntContrib`, quando houver) | igual à NT 009 |
+| Valor na moeda do tomador no exterior | `comExt/vServMoeda` | `comExt/vFatura` | `comExt/vFatura` |
 
 A escolha é feita uma vez, no `DpsBuilderService`, com o mesmo instante que gera o `dhEmi`. A DPS montada carrega o resultado (`finNFSe` e `indDest` só existem no leiaute da NT 009), e o `DpsLayoutService::schemaForDps()` lê o pacote dela para gerar o XML do log e para o envio. O adapter passa o pacote à SDK de forma explícita (`ContribuinteService::emitir($dps, $pacote)`), então a data de virada do módulo prevalece sobre a tabela de datas interna da SDK. A tela de configuração mostra o leiaute e o pacote ativos no momento. Forçar um dos leiautes só é necessário se a SEFIN rejeitar a DPS com E1235 por leiaute.
 

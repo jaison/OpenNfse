@@ -258,6 +258,114 @@ final class ReportRepository
             . "nid.emitida_em, CONCAT(nid.competencia, ' 00:00:00'), nid.created_at, h.created_at)";
     }
 
+    /**
+     * Totais do ZIP por competência (exportRelatoriosZip com zip_layout=competencia, status EMITIDA,CANCELADA,
+     * sem filtro de fatura ou cliente) numa só consulta agregada, com a regra de buildCompetenciaZipDocuments:
+     * - um documento por chave de acesso com EMISSAO ou CANCELAMENTO (com cancelado_em) do histórico na
+     *   data de referência do mês; a chave é cancelada se tiver CANCELAMENTO em qualquer data ou se a linha
+     *   atual do mês com a chave estiver CANCELADA (a cancelada fica no mês de emissão);
+     * - mais as linhas atuais do mês (EMITIDA ou CANCELADA) sem chave ou com chave que o histórico não tem.
+     * Valor: total da fatura de cada documento (o histórico não guarda o valor da nota).
+     * Diferenças possíveis para o ZIP: documento sem XML gravado ou com o arquivo ausente no disco (o ZIP
+     * pula) e meses acima dos limites de leitura do ZIP (20.000 registros de histórico, 5.000 notas).
+     *
+     * @return array{total: int, canceladas: int, estrangeiras: int, valor_emitidas: float, valor_canceladas: float}
+     */
+    public function competenciaZipSummary(string $start, string $end): array
+    {
+        $from = $start . ' 00:00:00';
+        $to = $end . ' 23:59:59';
+        $historyRef = "COALESCE(h.emitida_em, CONCAT(h.competencia, ' 00:00:00'), "
+            . "nk.emitida_em, CONCAT(nk.competencia, ' 00:00:00'), nk.created_at, h.created_at)";
+        $notaRef = $this->notaReferenceDateExpression('n');
+        $notaCancelRef = $this->notaReferenceDateExpression('nc');
+        // cancelado_em vazio conta como nulo, como no PHP do ZIP; o CAST evita comparar DATETIME com '' (erro 1525 no MySQL 8 estrito).
+        $documento = "(%s.tipo_registro = 'EMISSAO' OR (%s.tipo_registro = 'CANCELAMENTO' AND NULLIF(CAST(%s.cancelado_em AS CHAR), '') IS NOT NULL))";
+        // listHistoryChaves só exige cancelado_em não nulo.
+        $documentoNoHistorico = "(%s.tipo_registro = 'EMISSAO' OR (%s.tipo_registro = 'CANCELAMENTO' AND %s.cancelado_em IS NOT NULL))";
+
+        $sql = 'SELECT COUNT(*) AS total,'
+            . ' COALESCE(SUM(d.cancelada), 0) AS canceladas,'
+            . " COALESCE(SUM(CASE WHEN d.cancelada = 0 AND UPPER(COALESCE(d.country, '')) <> 'BR' THEN 1 ELSE 0 END), 0) AS estrangeiras,"
+            . ' COALESCE(SUM(d.valor), 0) AS valor_emitidas,'
+            . ' COALESCE(SUM(CASE WHEN d.cancelada = 1 THEN d.valor ELSE 0 END), 0) AS valor_canceladas'
+            . ' FROM ('
+            // Histórico: uma linha por chave de acesso.
+            . ' SELECT h.chave_acesso AS chave, MAX(i.total) AS valor, MAX(c.country) AS country,'
+            . ' CASE WHEN EXISTS (SELECT 1 FROM mod_opennfse_notas_history hc'
+            . ' JOIN tblinvoices ic ON ic.id = hc.invoiceid JOIN tblclients cc ON cc.id = hc.userid'
+            . " WHERE hc.chave_acesso = h.chave_acesso AND hc.tipo_registro = 'CANCELAMENTO' AND NULLIF(CAST(hc.cancelado_em AS CHAR), '') IS NOT NULL)"
+            . ' OR EXISTS (SELECT 1 FROM mod_opennfse_notas nc'
+            . ' JOIN tblinvoices inc ON inc.id = nc.invoiceid JOIN tblclients cnc ON cnc.id = nc.userid'
+            . " WHERE nc.chave_acesso = h.chave_acesso AND nc.status = 'CANCELADA'"
+            . ' AND ' . $notaCancelRef . ' >= ? AND ' . $notaCancelRef . ' <= ?)'
+            . ' THEN 1 ELSE 0 END AS cancelada'
+            . ' FROM mod_opennfse_notas_history h'
+            . ' JOIN tblinvoices i ON i.id = h.invoiceid'
+            . ' JOIN tblclients c ON c.id = h.userid'
+            . ' LEFT JOIN mod_opennfse_notas nk ON nk.chave_acesso = h.chave_acesso'
+            . " WHERE h.chave_acesso IS NOT NULL AND h.chave_acesso <> ''"
+            . ' AND ' . sprintf($documento, 'h', 'h', 'h')
+            . ' AND ' . $historyRef . ' >= ? AND ' . $historyRef . ' <= ?'
+            . ' GROUP BY h.chave_acesso'
+            . ' UNION ALL'
+            // Linhas atuais que o histórico não cobre.
+            . " SELECT n.chave_acesso AS chave, i.total AS valor, c.country AS country, CASE WHEN n.status = 'CANCELADA' THEN 1 ELSE 0 END AS cancelada"
+            . ' FROM mod_opennfse_notas n'
+            . ' JOIN tblinvoices i ON i.id = n.invoiceid'
+            . ' JOIN tblclients c ON c.id = n.userid'
+            . " WHERE n.status IN ('EMITIDA', 'CANCELADA')"
+            . ' AND ' . $notaRef . ' >= ? AND ' . $notaRef . ' <= ?'
+            . " AND (n.chave_acesso IS NULL OR n.chave_acesso = '' OR NOT EXISTS (SELECT 1 FROM mod_opennfse_notas_history hx"
+            . ' WHERE hx.chave_acesso = n.chave_acesso AND ' . sprintf($documentoNoHistorico, 'hx', 'hx', 'hx') . '))'
+            . ') d';
+
+        $rows = Capsule::connection()->select($sql, [$from, $to, $from, $to, $from, $to]);
+        $row = isset($rows[0]) ? (array) $rows[0] : [];
+
+        return [
+            'total' => (int) ($row['total'] ?? 0),
+            'canceladas' => (int) ($row['canceladas'] ?? 0),
+            'estrangeiras' => (int) ($row['estrangeiras'] ?? 0),
+            'valor_emitidas' => (float) ($row['valor_emitidas'] ?? 0),
+            'valor_canceladas' => (float) ($row['valor_canceladas'] ?? 0),
+        ];
+    }
+
+    /**
+     * Notas por dia e situação com a base do summaryNotas (joins de fatura e cliente, status EMITIDA e
+     * CANCELADA, data de referência da nota), numa consulta agregada: a soma bate com o total do summaryNotas
+     * do mesmo intervalo. A Dashboard continua com emitidasPorDia.
+     *
+     * @return array<string, array{validas: int, canceladas: int}>
+     */
+    public function notasPorDiaEStatus(string $start, string $end): array
+    {
+        $ref = $this->notaReferenceDateExpression('n');
+        $sql = 'SELECT DATE(' . $ref . ') AS dia, n.status AS situacao, COUNT(*) AS total'
+            . ' FROM mod_opennfse_notas n'
+            . ' JOIN tblinvoices i ON i.id = n.invoiceid'
+            . ' JOIN tblclients c ON c.id = n.userid'
+            . " WHERE n.status IN ('EMITIDA', 'CANCELADA')"
+            . ' AND ' . $ref . ' >= ? AND ' . $ref . ' <= ?'
+            . ' GROUP BY DATE(' . $ref . '), n.status';
+
+        $out = [];
+        foreach (Capsule::connection()->select($sql, [$start . ' 00:00:00', $end . ' 23:59:59']) as $row) {
+            $row = (array) $row;
+            $dia = substr((string) ($row['dia'] ?? ''), 0, 10);
+            if ($dia === '') {
+                continue;
+            }
+            $out[$dia] ??= ['validas' => 0, 'canceladas' => 0];
+            $key = ($row['situacao'] ?? '') === 'CANCELADA' ? 'canceladas' : 'validas';
+            $out[$dia][$key] += (int) ($row['total'] ?? 0);
+        }
+        ksort($out);
+
+        return $out;
+    }
+
     public function summaryNotas(array $filters): array
     {
         $q = Capsule::table('mod_opennfse_notas as n')
@@ -287,6 +395,7 @@ final class ReportRepository
             ->select([
                 'n.invoiceid',
                 'n.userid',
+                'n.status as nota_status',
                 'n.updated_at as data',
                 'n.erro_api as erro',
                 'c.companyname',
@@ -299,7 +408,7 @@ final class ReportRepository
 
         $notas = [];
         foreach ($notaQ->orderBy('n.updated_at', 'desc')->limit($limit)->get() as $r) {
-            $notas[] = (array) $r;
+            $notas[] = ['origem' => 'nota'] + (array) $r;
         }
 
         $queueQ = $this->falhasQueueQuery()
@@ -318,10 +427,31 @@ final class ReportRepository
 
         $queues = [];
         foreach ($queueQ->orderBy('q.updated_at', 'desc')->limit($limit)->get() as $r) {
-            $queues[] = (array) $r;
+            $queues[] = ['origem' => 'fila'] + (array) $r;
         }
 
         return self::falhasPorFatura($notas, $queues, $limit);
+    }
+
+    /** Tipo de falha "Rejeitada" (recusada pela Receita) e "Erro na API" (erro técnico, falha de envio ou validação antes do envio). */
+    public const FALHA_REJEITADA = 'rejeitadas';
+    public const FALHA_ERRO_API = 'erro_api';
+
+    /**
+     * Tipo de uma linha de listFalhas(): Rejeitada quando a linha é de uma nota com status REJEITADA
+     * (a Receita recusou a DPS); Erro na API nos demais casos, ou seja, nota com status ERRO ou só o item
+     * da fila em ERROR (sem nota: a chamada nem chegou a gerar resposta da Receita). Como a linha da nota
+     * prevalece sobre a da fila da mesma fatura (falhasPorFatura), vale o status da nota.
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function falhaTipo(array $row): string
+    {
+        $isNota = (string) ($row['origem'] ?? '') === 'nota';
+
+        return $isNota && strtoupper(trim((string) ($row['nota_status'] ?? ''))) === 'REJEITADA'
+            ? self::FALHA_REJEITADA
+            : self::FALHA_ERRO_API;
     }
 
     /**
@@ -451,6 +581,37 @@ final class ReportRepository
         return $this->dashboardOverview(date('Y-m-01'), date('Y-m-t'));
     }
 
+    /**
+     * Notas EMITIDA por dia de emissão (Y-m-d => quantidade): a série "emitidas" do gráfico da Dashboard,
+     * também usada nas barras por semana do resumo de Relatórios. Uma consulta agrupada por dia.
+     *
+     * @return array<string, int>
+     */
+    public function emitidasPorDia(string $fromDate = '', string $toDate = ''): array
+    {
+        [$startDate, $endDate, $start, $end] = $this->normalizeDashboardRange($fromDate, $toDate);
+        unset($startDate, $endDate);
+
+        $rows = Capsule::table('mod_opennfse_notas as n')
+            ->select([
+                Capsule::raw('DATE(n.emitida_em) as dia'),
+                Capsule::raw('COUNT(*) as total'),
+            ])
+            ->where('n.status', 'EMITIDA')
+            ->whereBetween('n.emitida_em', [$start, $end])
+            ->groupBy(Capsule::raw('DATE(n.emitida_em)'))
+            ->get();
+        $out = [];
+        foreach ($rows as $row) {
+            $dia = (string) ($row->dia ?? '');
+            if ($dia !== '') {
+                $out[$dia] = (int) ($row->total ?? 0);
+            }
+        }
+
+        return $out;
+    }
+
     public function dashboardDailySeries(string $fromDate = '', string $toDate = ''): array
     {
         [$startDate, $endDate, $start, $end] = $this->normalizeDashboardRange($fromDate, $toDate);
@@ -470,18 +631,9 @@ final class ReportRepository
             $cursor = $cursor->modify('+1 day');
         }
 
-        foreach (Capsule::table('mod_opennfse_notas as n')
-            ->select([
-                Capsule::raw('DATE(n.emitida_em) as dia'),
-                Capsule::raw('COUNT(*) as total'),
-            ])
-            ->where('n.status', 'EMITIDA')
-            ->whereBetween('n.emitida_em', [$start, $end])
-            ->groupBy(Capsule::raw('DATE(n.emitida_em)'))
-            ->get() as $row) {
-            $dia = (string) ($row->dia ?? '');
+        foreach ($this->emitidasPorDia($startDate, $endDate) as $dia => $total) {
             if (isset($series[$dia])) {
-                $series[$dia]['emitidas'] = (int) ($row->total ?? 0);
+                $series[$dia]['emitidas'] = $total;
             }
         }
 
@@ -1212,6 +1364,7 @@ final class ReportRepository
         }
 
         $this->applyDateFilter($q, (string) ($filters['data_inicial'] ?? ''), (string) ($filters['data_final'] ?? ''), 'i.datepaid');
+        $this->applyClientFilter($q, (string) ($filters['cliente'] ?? ''), 'c');
 
         return $q;
     }

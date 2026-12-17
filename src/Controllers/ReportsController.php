@@ -10,13 +10,17 @@ use OpenNfse\Module;
 use OpenNfse\Repositories\ApiAuditRepository;
 use OpenNfse\Repositories\ConfigRepository;
 use OpenNfse\Repositories\DpsApiAuditRepository;
+use OpenNfse\Repositories\FechamentoZipRepository;
 use OpenNfse\Repositories\FiscalHistoryRepository;
 use OpenNfse\Repositories\GroupServiceCodeRepository;
+use OpenNfse\Repositories\LogRepository;
 use OpenNfse\Repositories\NotaRepository;
 use OpenNfse\Repositories\PaymentGatewaySettingsRepository;
 use OpenNfse\Repositories\QueueRepository;
 use OpenNfse\Repositories\ReportRepository;
+use OpenNfse\Repositories\ReportsSummaryRepository;
 use OpenNfse\Repositories\ServiceNbsCatalogRepository;
+use OpenNfse\Repositories\UnpaidNfseReportRepository;
 use OpenNfse\Repositories\WhmcsInvoiceRepository;
 use OpenNfse\Repositories\WhmcsPaymentGatewayRepository;
 use OpenNfse\Services\CryptoService;
@@ -28,11 +32,18 @@ use OpenNfse\Services\NfseService;
 use OpenNfse\Services\QueueErrorClassifierService;
 use OpenNfse\Services\QueueService;
 use OpenNfse\Services\QueueStatePolicy;
+use OpenNfse\Services\ReportsSummaryService;
+use OpenNfse\Services\ReportsSummarySource;
 use OpenNfse\Services\StorageService;
 use OpenNfse\Services\TokenService;
 use WHMCS\Database\Capsule;
 use OpenNfse\Controllers\Support\AdminHelpersTrait;
 use OpenNfse\Views\ReportView;
+use OpenNfse\Views\ReportsNav;
+use OpenNfse\Views\Dashboard\DashboardPeriod;
+use OpenNfse\Views\ReportsFechamento;
+use OpenNfse\Views\ReportsPage;
+use OpenNfse\Views\ReportsSummaryView;
 use OpenNfse\Views\Ui;
 
 final class ReportsController
@@ -77,6 +88,35 @@ final class ReportsController
         return Ui::tableFooter(Ui::rangeText($first, $last, $total, $noun), $pager . $extraHtml);
     }
 
+    /**
+     * Filtros de período que as abas de Relatórios compartilham e que o submenu
+     * leva de uma aba para outra: datas (data_inicial/data_final) e mês (mes).
+     */
+    public const SUBNAV_KEPT_FILTERS = ['data_inicial', 'data_final', 'mes', 'periodo'];
+
+    /**
+     * Link de uma aba do submenu de Relatórios. Leva só module, action, tab e os
+     * filtros de período de SUBNAV_KEPT_FILTERS; nada de ações nem paginação.
+     *
+     * @param array<string, mixed> $query normalmente $_GET
+     */
+    public static function subnavUrl(string $tab, array $query): string
+    {
+        $params = ['tab' => $tab];
+        foreach (self::SUBNAV_KEPT_FILTERS as $key) {
+            $value = $query[$key] ?? null;
+            if (!is_scalar($value)) {
+                continue;
+            }
+            $value = trim((string) $value);
+            if ($value !== '') {
+                $params[$key] = $value;
+            }
+        }
+
+        return 'addonmodules.php?module=OpenNfse&action=relatorios&' . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
+    }
+
     public function getAuditoriaDashboardSummary(?string $month = null, ?string $fromDate = null, ?string $toDate = null): array
     {
         $requestedMonth = trim((string) ($month ?? ''));
@@ -108,65 +148,77 @@ final class ReportsController
         ];
     }
 
+    /** Página inicial de Relatórios e destino de tab ausente ou inválida. */
+    public const RESUMO_TAB = 'resumo';
+
+    /**
+     * Abas de Relatórios: título e resumo do cabeçalho de cada uma (os mesmos de antes).
+     * auditoria_api segue fora da lista (aba sem acesso pela rota).
+     */
+    public const TAB_META = [
+        'emitidas' => [
+            'label' => 'NFS-e Emitidas',
+            'summary' => 'Notas emitidas e canceladas no período, com totais e exportações.',
+        ],
+        'cancelamentos' => [
+            'label' => 'Cancelamentos',
+            'summary' => 'Cancelamentos do período, para conferência fiscal e contábil.',
+        ],
+        'historico_fiscal' => [
+            'label' => 'Histórico Fiscal',
+            'summary' => 'Documentos e eventos fiscais de cada fatura ao longo do tempo.',
+        ],
+        'auditoria' => [
+            'label' => 'Auditoria Emissão',
+            'summary' => 'Faturas pagas em gateways ativos que não geraram NFS-e nem entraram na fila.',
+        ],
+        NfseNaoPagasReportController::TAB => [
+            'label' => 'NFS-e de faturas não pagas',
+            'summary' => 'Notas cuja fatura não está paga e notas emitidas antes do pagamento.',
+        ],
+        'auditoria_api_dps' => [
+            'label' => 'Auditoria DPS > API',
+            'summary' => 'Confere as DPS do período na API e procura lacunas na numeração.',
+        ],
+        'xml_auditoria' => [
+            'label' => 'Auditoria XML',
+            'summary' => 'Compara a pasta de XMLs com as notas para achar órfãos e referências quebradas.',
+        ],
+        'falhas' => [
+            'label' => 'Falhas',
+            'summary' => 'Erros de emissão e rejeições que pedem correção manual.',
+        ],
+        'logs' => [
+            'label' => 'Logs',
+            'summary' => 'Requisições e respostas da API, para suporte e diagnóstico.',
+        ],
+    ];
+
+    /** Método que desenha cada aba (embedded), o mesmo de antes. */
+    public const TAB_METHODS = [
+        'emitidas' => 'showRelatorioEmitidas',
+        'cancelamentos' => 'showRelatorioCancelamentos',
+        'historico_fiscal' => 'showRelatorioHistoricoFiscal',
+        'auditoria' => 'showRelatorioAuditoria',
+        NfseNaoPagasReportController::TAB => 'showRelatorioNfseNaoPagas',
+        'auditoria_api_dps' => 'showRelatorioAuditoriaApiDps',
+        'xml_auditoria' => 'showRelatorioXmlAuditoria',
+        'falhas' => 'showRelatorioFalhas',
+        'logs' => 'showRelatorioLogs',
+    ];
+
+    /** Aba pedida na URL; ausente ou desconhecida abre o resumo. */
+    public static function resolveTab(mixed $tab): string
+    {
+        $tab = is_scalar($tab) ? trim((string) $tab) : '';
+
+        return isset(self::TAB_METHODS[$tab]) ? $tab : self::RESUMO_TAB;
+    }
+
     public function showRelatorios(): void
     {
-        $active = trim((string) ($_GET['tab'] ?? 'emitidas'));
+        $active = self::resolveTab($_GET['tab'] ?? '');
         $isAjaxRequest = (string) ($_REQUEST['ajax'] ?? '') === '1';
-        // Ordem e grupos do submenu: notas, conferências e diagnóstico.
-        $tabMeta = [
-            'emitidas' => [
-                'group' => 'Notas',
-                'label' => 'NFS-e Emitidas',
-                'summary' => 'Notas emitidas e canceladas no período, com totais e exportações.',
-            ],
-            'cancelamentos' => [
-                'group' => 'Notas',
-                'label' => 'Cancelamentos',
-                'summary' => 'Cancelamentos do período, para conferência fiscal e contábil.',
-            ],
-            'historico_fiscal' => [
-                'group' => 'Notas',
-                'label' => 'Histórico Fiscal',
-                'summary' => 'Documentos e eventos fiscais de cada fatura ao longo do tempo.',
-            ],
-            'auditoria' => [
-                'group' => 'Conferência',
-                'label' => 'Auditoria Emissão',
-                'summary' => 'Faturas pagas em gateways ativos que não geraram NFS-e nem entraram na fila.',
-            ],
-            NfseNaoPagasReportController::TAB => [
-                'group' => 'Conferência',
-                'label' => 'NFS-e de faturas não pagas',
-                'summary' => 'Notas cuja fatura não está paga e notas emitidas antes do pagamento.',
-            ],
-            'auditoria_api_dps' => [
-                'group' => 'Conferência',
-                'label' => 'Auditoria DPS > API',
-                'summary' => 'Confere as DPS do período na API e procura lacunas na numeração.',
-            ],
-            'xml_auditoria' => [
-                'group' => 'Conferência',
-                'label' => 'Auditoria XML',
-                'summary' => 'Compara a pasta de XMLs com as notas para achar órfãos e referências quebradas.',
-            ],
-            'falhas' => [
-                'group' => 'Diagnóstico',
-                'label' => 'Falhas',
-                'summary' => 'Erros de emissão e rejeições que pedem correção manual.',
-            ],
-            'logs' => [
-                'group' => 'Diagnóstico',
-                'label' => 'Logs',
-                'summary' => 'Requisições e respostas da API, para suporte e diagnóstico.',
-            ],
-        ];
-        $allowed = [];
-        foreach ($tabMeta as $key => $meta) {
-            $allowed[$key] = (string) ($meta['label'] ?? $key);
-        }
-        if (!isset($allowed[$active])) {
-            $active = 'emitidas';
-        }
 
         // Requests AJAX da auditoria DPS precisam sair antes do layout completo
         // para evitar contaminar a resposta JSON com o HTML do módulo.
@@ -178,69 +230,166 @@ final class ReportsController
         Module::ui()->renderHeader('Relatórios - OpenNfse');
         $this->renderTabs('relatorios');
 
-        $params = $_GET;
-        unset($params['module'], $params['action'], $params['tab']);
-
-        $activeMeta = $tabMeta[$active] ?? $tabMeta['emitidas'];
-        if ($active === 'auditoria_api') {
-            $activeMeta = [
-                'label' => 'Auditoria API (NSU)',
-                'summary' => 'Documentos distribuídos pela API (por NSU) comparados com o histórico fiscal do mês.',
-            ];
-        }
-
-        $navItems = [];
-        $lastGroup = '';
-        foreach ($allowed as $key => $label) {
-            $group = (string) ($tabMeta[$key]['group'] ?? '');
-            if ($group !== '' && $group !== $lastGroup) {
-                $navItems[] = ['group' => $group];
-                $lastGroup = $group;
-            }
-            $p = $params;
-            $p['tab'] = $key;
-            $url = 'addonmodules.php?module=OpenNfse&action=relatorios';
-            if (!empty($p)) {
-                $url .= '&' . http_build_query($p, '', '&', PHP_QUERY_RFC3986);
-            }
-            $navItems[] = [
-                'label' => $label,
-                'href' => $url,
-                'current' => $key === $active,
-            ];
+        if ($active === self::RESUMO_TAB) {
+            $this->showResumo();
+            Module::ui()->renderFooter();
+            return;
         }
 
         echo '<div class="nfse-ui nfse-page">';
-        echo '<div class="nfse-withnav">';
-        echo Ui::subnav($navItems, 'Relatórios');
-        echo '<div class="nfse-withnav__content">';
-        echo Ui::sectionHeader((string) ($activeMeta['label'] ?? 'Relatórios'), (string) ($activeMeta['summary'] ?? ''), '', 'nfse-rel-secao');
+        echo ReportsNav::render($active, $_GET, $this->subnavPills(), self::fechamentoHtml(ReportsSummaryService::fechamentoMonths(date('Y-m-d')), false, (new TokenService())->token()));
+        echo '<div class="nfse-rel-content">';
 
-        if ($active === 'falhas') {
-            $this->showRelatorioFalhas(true);
-        } elseif ($active === 'cancelamentos') {
-            $this->showRelatorioCancelamentos(true);
-        } elseif ($active === 'auditoria') {
-            $this->showRelatorioAuditoria(true);
-        } elseif ($active === NfseNaoPagasReportController::TAB) {
-            (new NfseNaoPagasReportController())->render();
-        } elseif ($active === 'xml_auditoria') {
-            $this->showRelatorioXmlAuditoria(true);
-        } elseif ($active === 'historico_fiscal') {
-            $this->showRelatorioHistoricoFiscal(true);
-        } elseif ($active === 'auditoria_api_dps') {
-            $this->showRelatorioAuditoriaApiDps(true);
-        } elseif ($active === 'auditoria_api') {
-            $this->showRelatorioAuditoriaApi(true);
-        } elseif ($active === 'logs') {
-            $this->showRelatorioLogs(true);
-        } else {
-            $this->showRelatorioEmitidas(true);
-        }
+        $method = self::TAB_METHODS[$active];
+        $this->{$method}(true);
 
-        echo '</div></div></div>';
+        echo '</div></div>';
 
         Module::ui()->renderFooter();
+    }
+
+    /** Aba "NFS-e de faturas não pagas" (controlador próprio). */
+    public function showRelatorioNfseNaoPagas(bool $embedded = false): void
+    {
+        $tabState = [];
+        try {
+            // A aba Pagas sem NFS-e abre com o mesmo período: um COUNT só (summaryAuditoriaInvoices).
+            $period = self::faturaNfsePeriod($_REQUEST, date('Y-m-d'));
+            $pagas = (int) ((new ReportRepository())->summaryAuditoriaInvoices([
+                'data_inicial' => $period['start'],
+                'data_final' => $period['end'],
+                'gateways' => array_keys($this->getAuditoriaActiveGatewayMap()),
+            ])['total_invoices'] ?? 0);
+            $tabState['auditoria'] = ['count' => ReportsPage::count($pagas), 'tone' => $pagas > 0 ? 'warn' : 'neutro'];
+        } catch (\Throwable $e) {
+            // Sem contagem.
+        }
+        (new NfseNaoPagasReportController())->render($tabState);
+    }
+
+    /**
+     * Resumo (tab=resumo): período e os 6 cards. Só leituras do banco, curtas e com limite
+     * (ReportsSummaryRepository); não chama a API nem lê a pasta de XMLs.
+     */
+    public function showResumo(?ReportsSummarySource $source = null, ?string $today = null, ?string $token = null): void
+    {
+        $today ??= date('Y-m-d');
+        $source ??= new ReportsSummaryRepository(fn (): array => array_keys($this->getAuditoriaActiveGatewayMap()));
+        $period = ReportsSummaryService::resolvePeriod($_GET, $today);
+
+        try {
+            $data = (new ReportsSummaryService($source))->build($period, $today);
+        } catch (\Throwable $e) {
+            // O detalhe vai só para o log do addon (período e tipo do erro); a tela mostra a mensagem genérica.
+            try {
+                (new LogRepository())->insert(
+                    null,
+                    'RELATORIOS_RESUMO_ERROR',
+                    json_encode(['periodo' => $period['periodo'], 'start' => $period['start'], 'end' => $period['end'], 'erro' => get_class($e)], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: null,
+                    mb_substr($e->getMessage(), 0, 1000, 'UTF-8')
+                );
+            } catch (\Throwable $logError) {
+            }
+            echo '<div class="nfse-ui nfse-page">'
+                . ReportsNav::render(self::RESUMO_TAB, [])
+                . Ui::callout('danger', '', 'Não foi possível montar o resumo agora. As abas de relatório continuam disponíveis no menu acima.')
+                . '</div>';
+            return;
+        }
+
+        $token ??= (new TokenService())->token();
+        // fechamento=1: veio do chip de uma página interna; o painel abre.
+        $nav = ReportsNav::render(self::RESUMO_TAB, $_GET, self::resumoPills($data), self::fechamentoHtml($data['fechamento'], true, $token, (string) ($_GET['fechamento'] ?? '') === '1'));
+        echo ReportsSummaryView::render($data, $token, $today, $nav);
+    }
+
+    /**
+     * Contagens do submenu no Resumo: as mesmas leituras dos cards, sem consulta a mais. Falhas em
+     * vermelho, Fatura × NFS-e com ponto âmbar quando há divergência, as demais em cinza.
+     *
+     * @param array<string, mixed> $data ReportsSummaryService::build()
+     * @return array<string, array{text: string, tone: string}>
+     */
+    public static function resumoPills(array $data): array
+    {
+        $int = static fn (int $n): string => number_format($n, 0, ',', '.');
+        $pills = [];
+        $falhas = (int) ($data['falhas']['total'] ?? 0);
+        if ($falhas > 0) {
+            $pills['falhas'] = ['text' => $int($falhas), 'tone' => 'danger'];
+        }
+        $divergencias = (int) ($data['fatura_nfse']['divergencias'] ?? 0);
+        if ($divergencias > 0) {
+            $pills['fatura_nfse'] = ['text' => $int($divergencias), 'tone' => 'warn'];
+        }
+        $notas = (int) ($data['notas']['total'] ?? 0);
+        if ($notas > 0) {
+            $pills['notas'] = ['text' => $int($notas), 'tone' => ''];
+        }
+        $last = $data['integridade']['last'] ?? null;
+        $ts = is_array($last) && (string) ($last['date'] ?? '') !== '' ? strtotime((string) $last['date']) : false;
+        if ($ts !== false) {
+            $pills['integridade'] = ['text' => date('d/m', $ts), 'tone' => ''];
+        }
+        $logs = (int) ($data['logs']['total'] ?? 0);
+        if ($logs > 0) {
+            $pills['logs'] = ['text' => $int($logs), 'tone' => ''];
+        }
+
+        return $pills;
+    }
+
+    /**
+     * Chip (e, no Resumo, o painel) do Fechamento para o submenu, com o último download registrado
+     * (FechamentoZipRepository, busca indexada por correlation_id). No Resumo, $card traz os números já
+     * lidos pelo build(); nas páginas internas, só as datas (ReportsSummaryService::fechamentoMonths), sem
+     * a agregação competenciaZipSummary.
+     *
+     * @param array<string, mixed> $card ReportsSummaryService::fechamentoCard() ou fechamentoMonths()
+     */
+    private static function fechamentoHtml(array $card, bool $isResumo, string $token, bool $forceOpen = false): string
+    {
+        try {
+            $download = (new FechamentoZipRepository())->latest((string) ($card['month'] ?? ''));
+        } catch (\Throwable $e) {
+            $download = null;
+        }
+
+        return ReportsFechamento::render($card, $download, $token, (int) ($_SESSION['adminid'] ?? 0), $isResumo, $forceOpen);
+    }
+
+    /**
+     * Contagens baratas do submenu: falhas abertas (a mesma contagem do menu do WHMCS) e a data da
+     * última conferência DPS × API. Sem contagem quando a leitura falhar.
+     *
+     * @return array<string, array{text: string, tone: string}>
+     */
+    private function subnavPills(): array
+    {
+        $pills = [];
+        try {
+            $falhas = (new ReportRepository())->countFalhas();
+            if ($falhas > 0) {
+                $pills['falhas'] = ['text' => number_format($falhas, 0, ',', '.'), 'tone' => 'danger'];
+            }
+        } catch (\Throwable $e) {
+            // Sem contagem.
+        }
+        try {
+            $run = (new DpsApiAuditRepository())->findLatestRun();
+            if ($run !== null) {
+                $info = ReportsSummaryService::runInfo($run);
+                $ts = $info['date'] !== '' ? strtotime($info['date']) : false;
+                if ($ts !== false) {
+                    // Cinza, como no Resumo: a cor do submenu fica para falhas e divergências de Fatura × NFS-e.
+                    $pills['integridade'] = ['text' => date('d/m', $ts), 'tone' => ''];
+                }
+            }
+        } catch (\Throwable $e) {
+            // Sem contagem.
+        }
+
+        return $pills;
     }
 
 
@@ -250,16 +399,17 @@ final class ReportsController
             $this->redirectRelatorios('emitidas');
         }
 
+        $today = date('Y-m-d');
         $msg = trim((string) ($_REQUEST['msg'] ?? ''));
         $invoiceFilter = trim((string) ($_REQUEST['invoiceid'] ?? ''));
-        $dataInicial = trim((string) ($_REQUEST['data_inicial'] ?? ''));
-        $dataFinal = trim((string) ($_REQUEST['data_final'] ?? ''));
-        if ($dataInicial === '') {
-            $dataInicial = date('Y-m-01');
+        // Emitidas sempre tem período: sem datas, o mês atual até hoje (como antes); data faltando também.
+        $period = ReportsPage::rangePeriod($_REQUEST, $today, 'mes_atual');
+        if ($period['key'] === 'todas') {
+            $period = ReportsPage::rangePeriod([], $today, 'mes_atual');
         }
-        if ($dataFinal === '') {
-            $dataFinal = date('Y-m-d');
-        }
+        $dataInicial = $period['start'] !== '' ? $period['start'] : date('Y-m-01');
+        $dataFinal = $period['end'] !== '' ? $period['end'] : $today;
+        $period = ['key' => $period['key'], 'start' => $dataInicial, 'end' => $dataFinal];
         $status = trim((string) ($_REQUEST['status'] ?? 'EMITIDA,CANCELADA'));
         $cliente = trim((string) ($_REQUEST['cliente'] ?? ''));
         $perPage = (int) ($_REQUEST['per_page'] ?? 50);
@@ -289,6 +439,9 @@ final class ReportsController
         $offset = ($page - 1) * $perPage;
         $rows = $repo->listNotas($filters, $perPage, $offset);
 
+        $keep = ['invoiceid' => $invoiceFilter, 'cliente' => $cliente, 'status' => $status !== 'EMITIDA,CANCELADA' ? $status : ''];
+        echo ReportsPage::header('notas', ReportsPage::rangePicker('emitidas', $period, ['mes_atual', 'mes_anterior', 'personalizado'], $keep, $today));
+
         $messages = [
             'status_done' => ['ok', 'Consulta de status executada.'],
             'status_error' => ['danger', 'Erro ao consultar status. Verifique os logs do módulo.'],
@@ -304,6 +457,9 @@ final class ReportsController
             echo Ui::callout($messages[$msg][0], $messages[$msg][1]);
         }
 
+        // Contagem só da aba aberta: a de Cancelamentos exigiria montar o histórico fiscal aqui.
+        echo ReportsPage::groupTabs('emitidas', $_GET, ['emitidas' => ['count' => ReportsPage::count($totalNotas)]]);
+
         $statusOptions = [
             '' => 'Todos os status',
             'EMITIDA,CANCELADA' => 'Emitidas e Canceladas',
@@ -313,46 +469,20 @@ final class ReportsController
             'REJEITADA' => 'Rejeitada',
             'ERRO' => 'Erro',
         ];
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'emitidas', 'per_page' => $perPage]],
-            Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'ID da fatura'], 'nfse-input--w-sm'))
-            . Ui::field('Data inicial', Ui::input('data_inicial', $dataInicial, 'date'))
-            . Ui::field('Data final', Ui::input('data_final', $dataFinal, 'date'))
-            . Ui::field('Status', Ui::select('status', $statusOptions, $status, [], 'nfse-input--w-md'))
-            . Ui::field('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Cliente (ID ou nome)'], 'nfse-input--w-lg')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=emitidas']),
-            'Filtros das notas emitidas'
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'emitidas', 'per_page' => $perPage] + ReportsPage::periodParams($period),
+            Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'Nº da fatura'], 'nfse-input--w-sm'))
+            . ReportsPage::wideField('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Nome ou ID do cliente'])),
+            ReportsPage::url('emitidas', []),
+            'Filtros das notas emitidas',
+            Ui::field('Status', Ui::select('status', $statusOptions, $status, [], 'nfse-input--w-md')),
+            'Status',
+            $status !== 'EMITIDA,CANCELADA'
         );
-
-        $recentCompetencias = $this->buildRecentCompetenciaZipPresets();
-        if (!empty($recentCompetencias)) {
-            $chips = '';
-            foreach ($recentCompetencias as $preset) {
-                $chips .= $this->postButton(
-                    'relatoriosExportZip',
-                    (string) ($preset['label'] ?? ''),
-                    [
-                        'tab' => 'emitidas',
-                        'invoiceid' => $invoiceFilter,
-                        'data_inicial' => (string) ($preset['data_inicial'] ?? ''),
-                        'data_final' => (string) ($preset['data_final'] ?? ''),
-                        'status' => 'EMITIDA,CANCELADA',
-                        'cliente' => '',
-                        'zip_layout' => 'competencia',
-                    ],
-                    'nfse-chip'
-                );
-            }
-            echo '<section class="nfse-card nfse-rel-shortcuts" aria-labelledby="nfse-rel-competencia">';
-            echo '<div class="nfse-rel-shortcuts__text"><div class="nfse-rel-shortcuts__title" id="nfse-rel-competencia">Baixar XMLs por competência</div>';
-            echo '<div class="nfse-rel-shortcuts__summary">ZIP dos 3 últimos meses fechados, com as notas emitidas e canceladas de cada mês.</div></div>';
-            echo '<div class="nfse-chips" role="group" aria-label="Últimos 3 períodos fechados">' . $chips . '</div>';
-            echo '</section>';
-        }
 
         $statusParts = array_values(array_filter(array_map('trim', explode(',', $status)), static fn (string $v): bool => $v !== ''));
         $showSplitTotals = count($statusParts) === 2 && in_array('EMITIDA', $statusParts, true) && in_array('CANCELADA', $statusParts, true);
-        $kpis = [['label' => 'Total de notas', 'value' => (int) ($summary['total_notas'] ?? 0)]];
+        $kpis = [];
         if ($showSplitTotals) {
             $filtersEmitidas = $filters;
             $filtersEmitidas['status'] = 'EMITIDA';
@@ -360,12 +490,16 @@ final class ReportsController
             $filtersCanceladas['status'] = 'CANCELADA';
             $sumEmitidas = $repo->summaryNotas($filtersEmitidas);
             $sumCanceladas = $repo->summaryNotas($filtersCanceladas);
-            $kpis[] = ['label' => 'Valor emitidas', 'value' => $this->formatMoney((float) ($sumEmitidas['total_valor'] ?? 0), 'R$ ', '')];
-            $kpis[] = ['label' => 'Valor canceladas', 'value' => $this->formatMoney((float) ($sumCanceladas['total_valor'] ?? 0), 'R$ ', '')];
+            $nEmitidas = (int) ($sumEmitidas['total_notas'] ?? 0);
+            $nCanceladas = (int) ($sumCanceladas['total_notas'] ?? 0);
+            $kpis[] = ['label' => 'Total de notas', 'value' => $totalNotas, 'sub' => number_format($nEmitidas, 0, ',', '.') . ($nEmitidas === 1 ? ' emitida e ' : ' emitidas e ') . number_format($nCanceladas, 0, ',', '.') . ($nCanceladas === 1 ? ' cancelada' : ' canceladas')];
+            $kpis[] = ['label' => 'Valor das emitidas', 'value' => $this->formatMoney((float) ($sumEmitidas['total_valor'] ?? 0), 'R$ ', ''), 'sub' => 'Notas válidas no período'];
+            $kpis[] = ['label' => 'Valor das canceladas', 'value' => $this->formatMoney((float) ($sumCanceladas['total_valor'] ?? 0), 'R$ ', ''), 'sub' => $nCanceladas === 1 ? '1 nota cancelada' : number_format($nCanceladas, 0, ',', '.') . ' notas canceladas', 'tone' => $nCanceladas > 0 ? 'canceled' : ''];
         } else {
+            $kpis[] = ['label' => 'Total de notas', 'value' => $totalNotas];
             $kpis[] = ['label' => 'Valor total', 'value' => $this->formatMoney((float) ($summary['total_valor'] ?? 0), 'R$ ', '')];
         }
-        echo Ui::kpis($kpis);
+        echo ReportsPage::kpis([['items' => $kpis]]);
 
         $rowsHtml = '';
         foreach ($rows as $row) {
@@ -375,6 +509,7 @@ final class ReportsController
             $statusRow = (string) ($row['status'] ?? '');
             $dataRef = (string) ($row['reference_date'] ?? $row['emitida_em'] ?? $row['nfse_updated_at'] ?? '');
             $dataFmt = $this->formatDate($dataRef, 'd/m/Y');
+            $cancelFmt = $this->formatDate((string) ($row['cancelado_em'] ?? ''), 'd/m/Y');
             $valor = (float) ($row['invoice_total'] ?? 0);
             $prefix = (string) ($row['currency_prefix'] ?? 'R$ ');
             $suffix = (string) ($row['currency_suffix'] ?? '');
@@ -385,6 +520,7 @@ final class ReportsController
                 . '<td class="nfse-num">' . ReportView::orDash($numeroNfse) . '</td>'
                 . '<td>' . ReportView::invoiceLink($invoiceId) . '</td>'
                 . '<td class="nfse-break">' . Ui::h($clienteNome) . '</td>'
+                . '<td class="nfse-nowrap">' . ReportView::orDash($cancelFmt) . '</td>'
                 . '<td class="nfse-num nfse-nowrap">' . Ui::h($this->formatMoney($valor, $prefix, $suffix)) . '</td>'
                 . '</tr>';
         }
@@ -410,36 +546,54 @@ final class ReportsController
         ];
         $firstItem = $totalNotas > 0 ? ($offset + 1) : 0;
         $lastItem = min($offset + count($rows), $totalNotas);
-        $footer = $this->pagedFooter(
-            $firstItem,
-            $lastItem,
-            $totalNotas,
-            'registros',
-            $baseParams,
-            $page,
-            $totalPages,
-            Ui::pageForm(
+        $footer = ReportsPage::footer(
+            Ui::rangeText($firstItem, $lastItem, $totalNotas, 'notas'),
+            ReportsPage::perPage(
                 ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'emitidas', 'invoiceid' => $invoiceFilter, 'data_inicial' => $dataInicial, 'data_final' => $dataFinal, 'status' => $status, 'cliente' => $cliente],
                 $page,
                 $totalPages,
                 $perPage,
                 [50, 100, 500]
-            )
-            . $this->postButton('relatoriosExportZip', 'Baixar XMLs do período escolhido', $exportParams)
-            . $this->postButton('relatoriosExport', 'Exportar CSV', $exportParams)
+            ),
+            Ui::pager($baseParams, $page, $totalPages)
         );
 
-        echo ReportView::tableCard(
-            ['Data', 'Status', ['NFS-e', 'nfse-num'], 'Fatura', 'Cliente', ['Valor', 'nfse-num']],
+        $competencias = '';
+        foreach ($this->buildRecentCompetenciaZipPresets() as $preset) {
+            $competencias .= $this->postButton(
+                'relatoriosExportZip',
+                (string) ($preset['label'] ?? '') . '/' . substr((string) ($preset['data_inicial'] ?? ''), 0, 4),
+                self::competenciaZipParams((string) ($preset['data_inicial'] ?? ''), (string) ($preset['data_final'] ?? ''), $invoiceFilter),
+                'nfse-linkbtn'
+            );
+        }
+
+        echo ReportsPage::tableCard(
+            'Notas do período',
+            ReportsPage::count($totalNotas),
+            '',
+            $this->postButton('relatoriosExport', 'Exportar CSV', $exportParams, 'nfse-btn')
+            . $this->postButton('relatoriosExportZip', 'Baixar XMLs do período (ZIP)', $exportParams, 'nfse-btn'),
+            ['Data', 'Status', ['NFS-e', 'nfse-num'], 'Fatura', 'Cliente', 'Cancelada em', ['Valor', 'nfse-num']],
             $rowsHtml,
-            'Nenhuma nota encontrada para os critérios selecionados.',
-            '',
-            '',
+            ['Nenhuma nota encontrada para os critérios selecionados.'],
             $footer,
-            'nfse-rel-secao'
+            'nfse-rel-notas',
+            $competencias !== '' ? '<span>ZIP por competência (meses fechados, notas emitidas e canceladas de cada mês):</span>' . $competencias : ''
         );
     }
 
+
+    /** Visões da página Falhas: visao= na URL => [rótulo, frase da aba]. */
+    public const FALHAS_VISOES = [
+        '' => ['Todas', 'Falhas abertas'],
+        ReportRepository::FALHA_ERRO_API => ['Erro na API', 'Erro técnico, falha de envio ou validação antes do envio'],
+        ReportRepository::FALHA_REJEITADA => ['Rejeitadas', 'Recusadas pela Receita'],
+    ];
+
+    /** Linhas que a tela de Falhas mostra (as mais recentes) e que ela lê para separar as visões. */
+    private const FALHAS_SHOWN = 200;
+    private const FALHAS_READ = 500;
 
     public function showRelatorioFalhas(bool $embedded = false): void
     {
@@ -447,9 +601,12 @@ final class ReportsController
             $this->redirectRelatorios('falhas');
         }
 
-        $dataInicial = trim((string) ($_REQUEST['data_inicial'] ?? ''));
-        $dataFinal = trim((string) ($_REQUEST['data_final'] ?? ''));
+        $today = date('Y-m-d');
+        $period = ReportsPage::rangePeriod($_REQUEST, $today, 'todas');
+        $dataInicial = $period['start'];
+        $dataFinal = $period['end'];
         $cliente = trim((string) ($_REQUEST['cliente'] ?? ''));
+        $visao = self::falhasVisao($_REQUEST['visao'] ?? '');
 
         $filters = [
             'data_inicial' => $dataInicial,
@@ -457,15 +614,61 @@ final class ReportsController
             'cliente' => $cliente,
         ];
 
-        $rows = (new ReportRepository())->listFalhas($filters, 200);
+        // Mesma fonte de antes (listFalhas): lê até 500 para separar as visões e mostra as 200 mais recentes.
+        $all = (new ReportRepository())->listFalhas($filters, self::FALHAS_READ);
+        $capped = count($all) >= self::FALHAS_READ;
+        $byType = [ReportRepository::FALHA_ERRO_API => [], ReportRepository::FALHA_REJEITADA => []];
+        foreach ($all as $row) {
+            $byType[ReportRepository::falhaTipo($row)][] = $row;
+        }
+        $visible = $visao === '' ? $all : $byType[$visao];
+        $rows = array_slice($visible, 0, self::FALHAS_SHOWN);
 
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'falhas']],
-            Ui::field('Data inicial', Ui::input('data_inicial', $dataInicial, 'date'))
-            . Ui::field('Data final', Ui::input('data_final', $dataFinal, 'date'))
-            . Ui::field('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Cliente (ID ou nome)'], 'nfse-input--w-lg')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=falhas']),
+        echo ReportsPage::header('falhas', ReportsPage::rangePicker('falhas', $period, ['mes_atual', 'mes_anterior', 'todas', 'personalizado'], ['cliente' => $cliente, 'visao' => $visao], $today, 'todas as falhas abertas'));
+
+        $counts = ['' => count($all), ReportRepository::FALHA_ERRO_API => count($byType[ReportRepository::FALHA_ERRO_API]), ReportRepository::FALHA_REJEITADA => count($byType[ReportRepository::FALHA_REJEITADA])];
+        $items = [];
+        foreach (self::FALHAS_VISOES as $key => [$label, $desc]) {
+            $items[] = [
+                'label' => $label,
+                'desc' => $desc,
+                'href' => ReportsPage::url('falhas', $_GET, ['visao' => $key, 'cliente' => $cliente]),
+                'current' => $key === $visao,
+                'count' => ReportsPage::count($counts[$key], $capped),
+                'tone' => $key === '' && $counts[$key] > 0 ? 'danger' : 'neutro',
+            ];
+        }
+        echo ReportsPage::tabs($items, 'Tipos de falha');
+
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'falhas', 'visao' => $visao] + ReportsPage::periodParams($period),
+            ReportsPage::wideField('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Nome ou ID do cliente'])),
+            ReportsPage::url('falhas', []),
             'Filtros das falhas'
+        );
+
+        $oldest = null;
+        foreach ($visible as $row) {
+            if ($oldest === null || (string) ($row['data'] ?? '') < (string) ($oldest['data'] ?? '')) {
+                $oldest = $row;
+            }
+        }
+        echo ReportsPage::kpis([['items' => [
+            ['label' => 'Falhas abertas', 'value' => ReportsPage::count($counts[''], $capped), 'sub' => 'uma linha por fatura', 'tone' => $counts[''] > 0 ? 'danger' : 'zero'],
+            ['label' => 'Erro na API', 'value' => ReportsPage::count($counts[ReportRepository::FALHA_ERRO_API], $capped), 'sub' => 'erro técnico, falha de envio ou validação antes do envio', 'tone' => $counts[ReportRepository::FALHA_ERRO_API] > 0 ? '' : 'zero'],
+            ['label' => 'Rejeitadas', 'value' => ReportsPage::count($counts[ReportRepository::FALHA_REJEITADA], $capped), 'sub' => 'recusadas pela Receita', 'tone' => $counts[ReportRepository::FALHA_REJEITADA] > 0 ? '' : 'zero'],
+            [
+                'label' => 'Mais antiga',
+                'value' => $oldest !== null ? $this->formatDate((string) ($oldest['data'] ?? ''), 'd/m') : '—',
+                'sub' => $oldest !== null && (int) ($oldest['invoiceid'] ?? 0) > 0 ? 'fatura #' . (int) $oldest['invoiceid'] : '',
+                'tone' => $oldest === null ? 'zero' : '',
+            ],
+        ]]]);
+
+        echo ReportsPage::fold(
+            'Regra desta lista',
+            'Notas com erro ou rejeitadas ainda pendentes e itens da fila com erro; uma linha por fatura, até 200 mais recentes.',
+            '<p class="nfse-rel-note">Rejeitada: nota com status REJEITADA (a Receita recusou a DPS). Erro na API: nota com status ERRO (erro técnico ou sem resposta) ou só o item da fila com erro, sem nota (falha de envio ou validação local antes do envio, por exemplo cadastro incompleto). As contagens vêm das ' . self::FALHAS_READ . ' falhas mais recentes.</p>'
         );
 
         $rowsHtml = '';
@@ -480,33 +683,43 @@ final class ReportsController
             if (mb_strlen($erro) > 220) {
                 $erro = mb_substr($erro, 0, 220) . '...';
             }
+            $tipo = ReportRepository::falhaTipo($row);
 
             $rowsHtml .= '<tr>'
                 . '<td class="nfse-nowrap">' . Ui::h($dataFmt) . '</td>'
-                . '<td>' . ReportView::invoiceLink($invoiceId) . '</td>'
-                . '<td class="nfse-break">' . Ui::h($clienteNome) . '</td>'
+                . '<td>' . ReportsPage::invoiceAndClient($invoiceId, $clienteNome) . '</td>'
+                . '<td class="nfse-nowrap">' . Ui::badge($tipo === ReportRepository::FALHA_REJEITADA ? 'Rejeitada' : 'Erro na API', 'danger') . '</td>'
                 . '<td class="nfse-break">' . Ui::h($erro) . '</td>'
                 . '</tr>';
         }
 
         $count = count($rows);
-        echo ReportView::tableCard(
-            ['Data', 'Fatura', 'Cliente', 'Erro'],
+        $title = $visao === '' ? 'Falhas abertas' : self::FALHAS_VISOES[$visao][0];
+        echo ReportsPage::tableCard(
+            $title,
+            ReportsPage::count(count($visible), $capped),
+            count($visible) > 0 ? 'danger' : '',
+            $this->postButton('relatoriosExport', 'Exportar CSV', [
+                'tab' => 'falhas',
+                'data_inicial' => $dataInicial,
+                'data_final' => $dataFinal,
+                'cliente' => $cliente,
+                'visao' => $visao,
+            ], 'nfse-btn'),
+            ['Data', 'Fatura e cliente', 'Tipo', 'Erro'],
             $rowsHtml,
-            'Nenhuma falha encontrada para os critérios selecionados.',
-            '',
-            '',
-            Ui::tableFooter(
-                $count > 0 ? 'Exibindo <b>' . $count . '</b> falhas (até 200 mais recentes)' : 'Nenhum resultado',
-                $this->postButton('relatoriosExport', 'Exportar CSV', [
-                    'tab' => 'falhas',
-                    'data_inicial' => $dataInicial,
-                    'data_final' => $dataFinal,
-                    'cliente' => $cliente,
-                ])
-            ),
-            'nfse-rel-secao'
+            ['Nenhuma falha encontrada para os critérios selecionados.'],
+            ReportsPage::footer($count > 0 ? 'Exibindo <b>' . $count . '</b> ' . ($count === 1 ? 'falha' : 'falhas') . ' (até 200 mais recentes). Clique na fatura para corrigir e reemitir.' : 'Nenhum resultado'),
+            'nfse-rel-falhas'
         );
+    }
+
+    /** Visão pedida na URL (visao=erro_api|rejeitadas); desconhecida vira "Todas". */
+    public static function falhasVisao(mixed $value): string
+    {
+        $value = is_scalar($value) ? trim((string) $value) : '';
+
+        return isset(self::FALHAS_VISOES[$value]) ? $value : '';
     }
 
 
@@ -516,8 +729,11 @@ final class ReportsController
             $this->redirectRelatorios('cancelamentos');
         }
 
-        $dataInicial = trim((string) ($_REQUEST['data_inicial'] ?? ''));
-        $dataFinal = trim((string) ($_REQUEST['data_final'] ?? ''));
+        $today = date('Y-m-d');
+        // Sem datas: todos os cancelamentos (os 200 mais recentes), como antes.
+        $period = ReportsPage::rangePeriod($_REQUEST, $today, 'todas');
+        $dataInicial = $period['start'];
+        $dataFinal = $period['end'];
         $cliente = trim((string) ($_REQUEST['cliente'] ?? ''));
 
         $filters = [
@@ -531,13 +747,29 @@ final class ReportsController
         $this->ensureFiscalHistoryReady();
         $repo = new ReportRepository();
         $rows = $repo->listCancelamentos($filters, 200);
+        $count = count($rows);
 
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'cancelamentos']],
-            Ui::field('Data inicial', Ui::input('data_inicial', $dataInicial, 'date'))
-            . Ui::field('Data final', Ui::input('data_final', $dataFinal, 'date'))
-            . Ui::field('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Cliente (ID ou nome)'], 'nfse-input--w-lg')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=cancelamentos']),
+        echo ReportsPage::header('notas', ReportsPage::rangePicker('cancelamentos', $period, ['mes_atual', 'mes_anterior', 'todas', 'personalizado'], ['cliente' => $cliente], $today));
+
+        // Emitidas abre com o mesmo período (sem datas, o mês atual): um COUNT só, a mesma consulta da aba.
+        $tabState = ['cancelamentos' => ['count' => ReportsPage::count($count, $count >= 200), 'tone' => $count > 0 ? 'cancelada' : 'neutro']];
+        try {
+            $emitidasStart = $dataInicial !== '' ? $dataInicial : date('Y-m-01');
+            $emitidasEnd = $dataFinal !== '' ? $dataFinal : $today;
+            if ($period['key'] === 'todas') {
+                [$emitidasStart, $emitidasEnd] = [date('Y-m-01'), $today];
+            }
+            $emitidas = $repo->summaryNotas(['data_inicial' => $emitidasStart, 'data_final' => $emitidasEnd, 'status' => 'EMITIDA,CANCELADA']);
+            $tabState['emitidas'] = ['count' => ReportsPage::count((int) ($emitidas['total_notas'] ?? 0))];
+        } catch (\Throwable $e) {
+            // Sem contagem.
+        }
+        echo ReportsPage::groupTabs('cancelamentos', $_GET, $tabState);
+
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'cancelamentos'] + ReportsPage::periodParams($period),
+            ReportsPage::wideField('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Nome ou ID do cliente'])),
+            ReportsPage::url('cancelamentos', [], ReportsPage::periodParams($period)),
             'Filtros dos cancelamentos'
         );
 
@@ -568,19 +800,17 @@ final class ReportsController
             'data_final' => $dataFinal,
             'cliente' => $cliente,
         ];
-        $count = count($rows);
-        echo ReportView::tableCard(
+        echo ReportsPage::tableCard(
+            'Cancelamentos',
+            ReportsPage::count($count, $count >= 200),
+            $count > 0 ? 'cancelada' : '',
+            $this->postButton('relatoriosExport', 'Exportar CSV', $exportParams, 'nfse-btn')
+            . $this->postButton('relatoriosExportZip', 'Baixar XMLs (ZIP)', $exportParams, 'nfse-btn'),
             ['Emissão', 'Cancelamento', ['NFS-e', 'nfse-num'], 'Fatura', 'Cliente', ['Valor', 'nfse-num']],
             $rowsHtml,
-            'Nenhum cancelamento encontrado para os critérios selecionados.',
-            '',
-            '',
-            Ui::tableFooter(
-                $count > 0 ? 'Exibindo <b>' . $count . '</b> cancelamentos (até 200 mais recentes)' : 'Nenhum resultado',
-                $this->postButton('relatoriosExport', 'Exportar CSV', $exportParams)
-                . $this->postButton('relatoriosExportZip', 'Baixar XMLs ZIP', $exportParams)
-            ),
-            'nfse-rel-secao'
+            ['Nenhum cancelamento encontrado para os critérios selecionados.'],
+            ReportsPage::footer($count > 0 ? 'Exibindo <b>' . $count . '</b> cancelamentos (até 200 mais recentes)' : 'Nenhum resultado'),
+            'nfse-rel-cancelamentos'
         );
     }
 
@@ -591,43 +821,58 @@ final class ReportsController
             $this->redirectRelatorios('auditoria');
         }
 
-        $requestedMonth = trim((string) ($_REQUEST['mes'] ?? ''));
+        $today = date('Y-m-d');
+        // Período único de Fatura × NFS-e; mes (do resumo e dos links antigos) ainda vale como o mês inteiro.
+        $period = self::faturaNfsePeriod($_REQUEST, $today);
+        $cliente = mb_substr(trim((string) ($_REQUEST['cliente'] ?? '')), 0, 120, 'UTF-8');
         $gatewayMap = $this->getAuditoriaActiveGatewayMap();
         $gatewayKeys = array_keys($gatewayMap);
 
-        [$selectedMonth, $dataInicial, $dataFinal] = $this->resolveAuditoriaMonthRange($requestedMonth !== '' ? $requestedMonth : date('Y-m'));
-
         $repo = new ReportRepository();
         $filters = [
-            'data_inicial' => $dataInicial,
-            'data_final' => $dataFinal,
+            'data_inicial' => $period['start'],
+            'data_final' => $period['end'],
             'gateways' => $gatewayKeys,
+            'cliente' => $cliente,
         ];
         $rows = $repo->listAuditoriaInvoices($filters, 200);
-
         $summary = $repo->summaryAuditoriaInvoices($filters);
-        $periodLabel = $this->formatAuditoriaMonthLabel($selectedMonth);
+        $total = (int) ($summary['total_invoices'] ?? 0);
 
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'auditoria']],
-            Ui::field('Mês de referência', Ui::input('mes', $selectedMonth, 'month')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=auditoria']),
-            'Filtro da auditoria de emissão'
+        echo ReportsPage::header('fatura_nfse', ReportsPage::rangePicker('auditoria', $period, array_keys(ReportsPage::RANGE_OPTIONS), ['cliente' => $cliente], $today));
+
+        $tabState = ['auditoria' => ['count' => ReportsPage::count($total), 'tone' => $total > 0 ? 'warn' : 'neutro']];
+        try {
+            // A outra aba abre com o mesmo período: um COUNT só (UnpaidNfseReportRepository::summary).
+            $naoPagas = (int) ((new UnpaidNfseReportRepository())->summary(['data_inicial' => $period['start'], 'data_final' => $period['end']])['total_notas'] ?? 0);
+            $tabState[NfseNaoPagasReportController::TAB] = ['count' => ReportsPage::count($naoPagas), 'tone' => $naoPagas > 0 ? 'warn' : 'neutro'];
+        } catch (\Throwable $e) {
+            // Sem contagem.
+        }
+        echo ReportsPage::groupTabs('auditoria', $_GET, $tabState);
+
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'auditoria'] + ReportsPage::periodParams($period),
+            ReportsPage::wideField('Cliente', Ui::input('cliente', $cliente, 'text', ['placeholder' => 'Nome ou ID do cliente'])),
+            ReportsPage::url('auditoria', []),
+            'Filtros das faturas pagas sem NFS-e'
         );
+
+        echo ReportsPage::kpis([['title' => 'Pagas sem NFS-e', 'items' => [
+            ['label' => 'Faturas', 'value' => $total, 'sub' => 'pagas sem nota', 'tone' => $total > 0 ? 'warn' : ''],
+            ['label' => 'Valor total', 'value' => $this->formatMoney((float) ($summary['total_valor'] ?? 0), 'R$ ', '')],
+        ]]]);
+
         if (empty($gatewayKeys)) {
             echo Ui::callout('warn', 'Nenhum gateway ativo', 'Nenhum gateway ativo e habilitado no addon foi encontrado para a auditoria.');
-        } else {
-            echo Ui::callout(
-                'danger',
-                'Revisão manual: faturas pagas sem NFS-e',
-                'Exibindo o período de ' . $periodLabel . ' para conferir faturas pagas que não foram emitidas NFS-e. Revise e emita manualmente cada uma delas se for o caso.'
-            );
         }
-
-        echo Ui::kpis([
-            ['label' => 'Total de faturas', 'value' => (int) ($summary['total_invoices'] ?? 0)],
-            ['label' => 'Valor total', 'value' => $this->formatMoney((float) ($summary['total_valor'] ?? 0), 'R$ ', '')],
-        ]);
+        echo ReportsPage::folds(
+            self::faturaNfseCallout(),
+            !empty($gatewayKeys) ? ReportsPage::fold(
+                'Gateways conferidos',
+                implode(', ', array_values($gatewayMap)) . ' (ativos e habilitados no addon). Sem gateway ativo, aparece o aviso “Nenhum gateway ativo”.'
+            ) : ''
+        );
 
         $rowsHtml = '';
         foreach ($rows as $row) {
@@ -649,15 +894,44 @@ final class ReportsController
                 . '</tr>';
         }
 
-        echo ReportView::tableCard(
+        $shown = count($rows);
+        echo ReportsPage::tableCard(
+            'Pagas sem NFS-e',
+            ReportsPage::count($total),
+            $total > 0 ? 'warn' : '',
+            $this->postButton('relatoriosExport', 'Exportar CSV', ['tab' => 'auditoria', 'cliente' => $cliente] + ReportsPage::periodParams($period), 'nfse-btn'),
             ['Fatura', 'Cliente', 'Pagamento', 'Gateway', ['Valor', 'nfse-num']],
             $rowsHtml,
-            'Nenhuma fatura encontrada para os critérios selecionados.',
-            '',
-            '',
-            '',
-            'nfse-rel-secao'
+            ['Nenhuma fatura encontrada para os critérios selecionados.'],
+            ReportsPage::footer($shown > 0
+                ? ($total > $shown ? 'Exibindo as <b>' . $shown . '</b> faturas mais recentes de <b>' . $total . '</b> (até 200).' : '<b>' . $shown . '</b> ' . ($shown === 1 ? 'fatura' : 'faturas') . ' (até 200).') . ' Abra a fatura para emitir a nota manualmente.'
+                : 'Nenhum resultado'),
+            'nfse-rel-auditoria'
         );
+    }
+
+    /**
+     * Período das duas abas de Fatura × NFS-e (auditoria e nfse_nao_pagas): mês atual por padrão, mês
+     * anterior, todas as datas ou personalizado; mes=Y-m (resumo e links antigos da aba auditoria) é o
+     * mês inteiro. A aba auditoria filtra pela data de pagamento; nfse_nao_pagas, pela data de emissão.
+     *
+     * @param array<string, mixed> $query
+     * @return array{key: string, start: string, end: string}
+     */
+    public static function faturaNfsePeriod(array $query, string $today): array
+    {
+        return ReportsPage::rangePeriod($query, $today, 'mes_atual', true);
+    }
+
+    /** Aviso comum das duas abas de Fatura × NFS-e. */
+    public static function faturaNfseCallout(): string
+    {
+        // Orientação, não problema: bloco recolhido neutro, sem cor. O link dos alertas fica sempre visível.
+        return '<div class="nfse-relguide">' . ReportsPage::fold(
+            'O que fazer com cada divergência',
+            'Paga sem NFS-e: emita na fatura. Não paga: cancele à mão, se cabível.',
+            '<p class="nfse-rel-note">Paga sem NFS-e: revise e emita manualmente na fatura, se for o caso. NFS-e de fatura não paga: quando cabível, cancele a nota à mão.</p>'
+        ) . '<a class="nfse-relguide__link" href="addonmodules.php?module=OpenNfse&amp;action=alertas">Ver alertas de NFS-e</a></div>';
     }
 
 
@@ -667,60 +941,86 @@ final class ReportsController
             $this->redirectRelatorios('xml_auditoria');
         }
 
+        $today = date('Y-m-d');
         $requestedMonth = trim((string) ($_REQUEST['mes'] ?? ''));
         $defaultMonth = $this->getXmlAuditDefaultMonth();
         [$selectedMonth] = $this->resolveAuditoriaMonthRange($requestedMonth !== '' ? $requestedMonth : $defaultMonth);
 
+        // Esta aba lê a pasta do mês no disco ao abrir (como antes).
         $audit = $this->buildXmlAuditData($selectedMonth);
         $periodLabel = $this->formatAuditoriaMonthLabel($selectedMonth);
-        $issueCount = (int) ($audit['orphan_count'] ?? 0)
-            + (int) ($audit['missing_reference_count'] ?? 0)
-            + (int) ($audit['unexpected_status_count'] ?? 0)
-            + (int) ($audit['duplicate_reference_count'] ?? 0);
+        $orphanCount = (int) ($audit['orphan_count'] ?? 0);
+        $missingCount = (int) ($audit['missing_reference_count'] ?? 0);
+        $unexpectedCount = (int) ($audit['unexpected_status_count'] ?? 0);
+        $duplicateCount = (int) ($audit['duplicate_reference_count'] ?? 0);
+        $issueCount = $orphanCount + $missingCount + $unexpectedCount + $duplicateCount;
         $flashMessage = trim((string) ($_GET['msg'] ?? ''));
+
+        echo ReportsPage::header('integridade', ReportsPage::monthPicker('xml_auditoria', $selectedMonth, [], $today));
 
         if ($flashMessage === 'orphan_cancel_done') {
             echo Ui::callout('ok', 'NFS-e órfã cancelada', 'O evento foi registrado no histórico fiscal.');
         }
 
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'xml_auditoria']],
-            Ui::field('Mês de referência', Ui::input('mes', $selectedMonth, 'month')),
-            Ui::button('Auditar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=xml_auditoria']),
-            'Filtro da auditoria XML'
-        );
+        $run = null;
+        try {
+            // Selo da aba DPS × API: a última execução gravada do mês (um SELECT), sem chamar a API.
+            $run = (new DpsApiAuditRepository())->findLatestRunByMonth($selectedMonth);
+        } catch (\Throwable $e) {
+            $run = null;
+        }
+        echo $this->integridadeTabs('xml_auditoria', $run, ['issues' => $issueCount, 'files' => (int) ($audit['physical_count'] ?? 0), 'orphans' => $orphanCount]);
 
-        echo ReportView::infoCard(
-            'Escopo da auditoria',
-            [
-                ['Pasta', (string) ($audit['relative_dir'] ?? '-')],
-                ['Mês', $periodLabel],
-                ['Ambiente', (string) ($audit['environment_label'] ?? '-')],
-                ['Série', (string) ($audit['serie_label'] ?? '-')],
-            ],
-            'Compara a pasta com o campo <code>xml_path</code> atual da base. Arquivos <code>cancelamento_nfse_*</code> são contabilizados separadamente e não entram como órfãos técnicos.'
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'xml_auditoria', 'mes' => $selectedMonth],
+            '',
+            ReportsPage::url('xml_auditoria', ['mes' => $selectedMonth]),
+            'Filtro da auditoria XML',
+            '',
+            '',
+            false,
+            'A pasta de XMLs do mês é lida de novo a cada abertura desta aba.',
+            'Auditar'
         );
 
         $warnCount = static fn (int $n): string => $n > 0 ? 'warn' : '';
-        echo Ui::kpis([
+        echo ReportsPage::kpis([['title' => 'Pasta de XMLs · lida agora', 'items' => [
             ['label' => 'Arquivos no disco', 'value' => (int) ($audit['physical_count'] ?? 0)],
             ['label' => 'Cancelamentos no disco', 'value' => (int) ($audit['cancelamento_file_count'] ?? 0)],
             ['label' => 'XMLs referenciados', 'value' => (int) ($audit['db_reference_count'] ?? 0)],
-            ['label' => 'Órfãos no disco', 'value' => (int) ($audit['orphan_count'] ?? 0), 'tone' => $warnCount((int) ($audit['orphan_count'] ?? 0))],
-            ['label' => 'Referências quebradas', 'value' => (int) ($audit['missing_reference_count'] ?? 0), 'tone' => (int) ($audit['missing_reference_count'] ?? 0) > 0 ? 'danger' : ''],
-            ['label' => 'Status inconsistente', 'value' => (int) ($audit['unexpected_status_count'] ?? 0), 'tone' => $warnCount((int) ($audit['unexpected_status_count'] ?? 0))],
-            ['label' => 'Referências duplicadas', 'value' => (int) ($audit['duplicate_reference_count'] ?? 0), 'tone' => $warnCount((int) ($audit['duplicate_reference_count'] ?? 0))],
-        ]);
+            ['label' => 'Órfãos no disco', 'value' => $orphanCount, 'tone' => $warnCount($orphanCount)],
+            ['label' => 'Referências quebradas', 'value' => $missingCount, 'tone' => $missingCount > 0 ? 'danger' : ''],
+            ['label' => 'Status inconsistente', 'value' => $unexpectedCount, 'tone' => $warnCount($unexpectedCount)],
+            ['label' => 'Referências duplicadas', 'value' => $duplicateCount, 'tone' => $warnCount($duplicateCount)],
+        ]]]);
 
         $statusSummary = $this->buildXmlAuditStatusSummary((array) ($audit['status_counts'] ?? []));
         $statusText = $statusSummary !== '' ? 'Status atuais das notas que apontam para esta pasta: ' . $statusSummary . '.' : '';
         if ($issueCount > 0) {
             echo Ui::callout('warn', 'Foram encontradas ' . $issueCount . ' divergências técnicas entre filesystem e base para este mês', $statusText);
         } else {
-            echo Ui::callout('ok', 'Nenhuma divergência técnica entre a pasta mensal e o xml_path atual das notas', $statusText);
+            echo ReportsPage::note('Nenhuma divergência técnica entre a pasta mensal e o xml_path atual das notas', $statusText !== '' ? Ui::h($statusText) : '');
         }
 
-        $noteColumns = ['Data', 'Fatura', 'Cliente', 'Status', ['NFS-e', 'nfse-num'], 'xml_path'];
+        echo ReportsPage::folds(
+            ReportsPage::fold(
+                'Escopo da auditoria',
+                'Pasta ' . (string) ($audit['relative_dir'] ?? '-') . ' · ' . $periodLabel,
+                ReportView::keyValues([
+                    ['Pasta', (string) ($audit['relative_dir'] ?? '-')],
+                    ['Mês', $periodLabel],
+                    ['Ambiente', (string) ($audit['environment_label'] ?? '-')],
+                    ['Série', (string) ($audit['serie_label'] ?? '-')],
+                ])
+            ),
+            ReportsPage::fold(
+                'Como a pasta é comparada',
+                'Pasta × xml_path atual de cada nota; arquivos cancelamento_nfse_* contam à parte e não viram órfãos.',
+                '<p class="nfse-rel-note">Compara a pasta com o campo <code>xml_path</code> atual da base. Arquivos <code>cancelamento_nfse_*</code> são contabilizados separadamente e não entram como órfãos técnicos.</p>'
+            )
+        );
+
+        $noteColumns = ['Data', 'Fatura e cliente', 'Status', ['NFS-e', 'nfse-num'], 'xml_path'];
         $noteRows = function (array $rows): string {
             $html = '';
             foreach ($rows as $row) {
@@ -728,8 +1028,7 @@ final class ReportsController
                 $status = (string) ($row['status'] ?? '');
                 $html .= '<tr>'
                     . '<td class="nfse-nowrap">' . Ui::h($this->formatDate($dataRef, 'd/m/Y')) . '</td>'
-                    . '<td>' . ReportView::invoiceLink((int) ($row['invoiceid'] ?? 0)) . '</td>'
-                    . '<td class="nfse-break">' . Ui::h($this->resolveClientName($row)) . '</td>'
+                    . '<td>' . ReportsPage::invoiceAndClient((int) ($row['invoiceid'] ?? 0), $this->resolveClientName($row)) . '</td>'
                     . '<td>' . ($status !== '' ? Ui::statusBadge($status) : ReportView::orDash('')) . '</td>'
                     . '<td class="nfse-num">' . ReportView::orDash((string) ($row['numero_nf'] ?? '')) . '</td>'
                     . '<td class="nfse-break nfse-mono">' . ReportView::orDash((string) ($row['xml_path_normalized'] ?? $row['xml_path'] ?? '')) . '</td>'
@@ -738,12 +1037,7 @@ final class ReportsController
 
             return $html;
         };
-
-        $unexpectedRows = (array) ($audit['unexpected_status_rows'] ?? []);
-        echo ReportView::tableCard($noteColumns, $noteRows($unexpectedRows), 'Nenhuma nota inconsistente encontrada.', 'Notas com XML salvo e status diferente de Emitida/Cancelada', count($unexpectedRows) . ' notas', '', 'nfse-xml-inconsistentes');
-
-        $missingRows = (array) ($audit['missing_reference_rows'] ?? []);
-        echo ReportView::tableCard($noteColumns, $noteRows($missingRows), 'Nenhuma referência quebrada encontrada.', 'Referências quebradas na base', count($missingRows) . ' notas', '', 'nfse-xml-quebradas');
+        $tone = static fn (int $n, string $t = 'warn'): string => $n > 0 ? $t : 'ok';
 
         $orphanFiles = (array) ($audit['orphan_files'] ?? []);
         $orphanHtml = '';
@@ -764,7 +1058,13 @@ final class ReportsController
                 . '<td>' . $action . '</td>'
                 . '</tr>';
         }
-        echo ReportView::tableCard(['Arquivo', 'Caminho', 'Modificado em', ['Tamanho', 'nfse-num'], 'Ação'], $orphanHtml, 'Nenhum arquivo órfão encontrado.', 'Arquivos órfãos no disco', count($orphanFiles) . ' arquivos', '', 'nfse-xml-orfaos');
+        echo ReportsPage::tableCard('Arquivos órfãos no disco', ReportsPage::count(count($orphanFiles)), $tone(count($orphanFiles)), '', ['Arquivo', 'Caminho', 'Modificado em', ['Tamanho', 'nfse-num'], 'Ação'], $orphanHtml, ['Nenhum arquivo órfão encontrado.', 'Cada arquivo órfão aparece aqui com o botão “Cancelar”.'], '', 'nfse-xml-orfaos');
+
+        $missingRows = (array) ($audit['missing_reference_rows'] ?? []);
+        echo ReportsPage::tableCard('Referências quebradas na base', ReportsPage::count(count($missingRows)), $tone(count($missingRows), 'danger'), '', $noteColumns, $noteRows($missingRows), ['Nenhuma referência quebrada encontrada.'], '', 'nfse-xml-quebradas');
+
+        $unexpectedRows = (array) ($audit['unexpected_status_rows'] ?? []);
+        echo ReportsPage::tableCard('Notas com XML salvo e status diferente de Emitida/Cancelada', ReportsPage::count(count($unexpectedRows)), $tone(count($unexpectedRows)), '', $noteColumns, $noteRows($unexpectedRows), ['Nenhuma nota inconsistente encontrada.'], '', 'nfse-xml-inconsistentes');
 
         $duplicateReferences = (array) ($audit['duplicate_references'] ?? []);
         $duplicateHtml = '';
@@ -784,7 +1084,7 @@ final class ReportsController
                 . '<td class="nfse-break">' . (!empty($invoiceLinks) ? implode(', ', $invoiceLinks) : '<span class="nfse-muted">-</span>') . '</td>'
                 . '</tr>';
         }
-        echo ReportView::tableCard(['xml_path', ['Ocorrências', 'nfse-num'], 'Faturas'], $duplicateHtml, 'Nenhuma referência duplicada encontrada.', 'Referências duplicadas ao mesmo xml_path', count($duplicateReferences) . ' caminhos', '', 'nfse-xml-duplicadas');
+        echo ReportsPage::tableCard('Referências duplicadas ao mesmo xml_path', ReportsPage::count(count($duplicateReferences)), $tone(count($duplicateReferences)), '', ['xml_path', ['Ocorrências', 'nfse-num'], 'Faturas'], $duplicateHtml, ['Nenhuma referência duplicada encontrada.'], '', 'nfse-xml-duplicadas');
     }
 
     public function showCancelOrphanXmlForm(): void
@@ -918,6 +1218,7 @@ final class ReportsController
 
         $this->ensureFiscalHistoryReady();
 
+        $today = date('Y-m-d');
         $requestedMonth = trim((string) ($_REQUEST['mes'] ?? ''));
         $tipoRegistro = strtoupper(trim((string) ($_REQUEST['tipo_registro'] ?? '')));
         $invoiceFilter = trim((string) ($_REQUEST['invoiceid'] ?? ''));
@@ -937,6 +1238,8 @@ final class ReportsController
 
         $repo = new FiscalHistoryRepository();
         $summary = $repo->summaryHistory($filters);
+        // As abas por tipo contam o mês todo (com a fatura filtrada): a mesma consulta, sem o tipo.
+        $allTypes = $tipoRegistro === '' ? $summary : $repo->summaryHistory(['tipo_registro' => ''] + $filters);
         $perPage = 1000;
         $totalDocs = (int) ($summary['total_docs'] ?? 0);
         $totalPages = max(1, (int) ceil($totalDocs / $perPage));
@@ -947,28 +1250,50 @@ final class ReportsController
         $offset = ($page - 1) * $perPage;
         $rows = $repo->listHistory($filters, $perPage, $offset);
 
-        $typeOptions = [
-            '' => 'Todos os registros',
-            'EMISSAO' => 'Emissão',
-            'CANCELAMENTO' => 'Cancelamento',
-            'SNAPSHOT' => 'Snapshot legado',
+        echo ReportsPage::header('historico', ReportsPage::monthPicker('historico_fiscal', $selectedMonth, ['tipo_registro' => $tipoRegistro, 'invoiceid' => $invoiceFilter], $today));
+
+        $types = [
+            '' => ['Todos', 'Todos os tipos', 'total_docs', 'neutro'],
+            'EMISSAO' => ['Emissões', 'Tipo EMISSAO', 'total_emissoes', 'ok'],
+            'CANCELAMENTO' => ['Cancelamentos', 'Tipo CANCELAMENTO', 'total_cancelamentos', 'cancelada'],
+            'SNAPSHOT' => ['Snapshots legado', 'Tipo SNAPSHOT', 'total_snapshots', 'neutro'],
         ];
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'historico_fiscal']],
-            Ui::field('Mês de referência', Ui::input('mes', $selectedMonth, 'month'))
-            . Ui::field('Tipo', Ui::select('tipo_registro', $typeOptions, $tipoRegistro, [], 'nfse-input--w-md'))
-            . Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'ID da fatura'], 'nfse-input--w-sm')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=historico_fiscal']),
+        $items = [];
+        foreach ($types as $key => [$label, $desc, $field, $tone]) {
+            $n = (int) ($allTypes[$field] ?? 0);
+            $items[] = [
+                'label' => $label,
+                'desc' => $desc,
+                'href' => ReportsPage::url('historico_fiscal', ['mes' => $selectedMonth], ['tipo_registro' => $key, 'invoiceid' => $invoiceFilter]),
+                'current' => $key === $tipoRegistro || ($key === '' && !isset($types[$tipoRegistro])),
+                'count' => ReportsPage::count($n),
+                'tone' => $n > 0 ? $tone : 'neutro',
+            ];
+        }
+        echo ReportsPage::tabs($items, 'Tipos de registro');
+
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'historico_fiscal', 'mes' => $selectedMonth, 'tipo_registro' => $tipoRegistro],
+            Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'Nº da fatura'], 'nfse-input--w-md')),
+            ReportsPage::url('historico_fiscal', ['mes' => $selectedMonth], ['tipo_registro' => $tipoRegistro]),
             'Filtros do histórico fiscal'
         );
 
-        echo Ui::kpis([
+        // Os KPIs seguem o tipo filtrado (como antes); só as abas mostram todos os tipos.
+        $nCancel = (int) ($summary['total_cancelamentos'] ?? 0);
+        echo ReportsPage::kpis([['items' => [
             ['label' => 'Documentos no período', 'value' => (int) ($summary['total_docs'] ?? 0)],
             ['label' => 'Emissões', 'value' => (int) ($summary['total_emissoes'] ?? 0)],
-            ['label' => 'Cancelamentos', 'value' => (int) ($summary['total_cancelamentos'] ?? 0)],
-            ['label' => 'Snapshots legado', 'value' => (int) ($summary['total_snapshots'] ?? 0)],
-        ]);
+            ['label' => 'Cancelamentos', 'value' => $nCancel, 'tone' => $nCancel > 0 ? 'canceled' : ''],
+            ['label' => 'Snapshots legado', 'value' => (int) ($summary['total_snapshots'] ?? 0), 'sub' => 'registros de antes do histórico'],
+        ]]]);
 
+        echo ReportsPage::fold(
+            'Como o histórico é montado',
+            'Ao abrir, o histórico é atualizado e completado com registros antigos (origem backfill). Até 1000 registros por página.'
+        );
+
+        $tipoTones = ['EMISSAO' => 'emitida', 'CANCELAMENTO' => 'cancelada'];
         $rowsHtml = '';
         foreach ($rows as $row) {
             $invoiceId = (int) ($row['invoiceid'] ?? 0);
@@ -981,16 +1306,17 @@ final class ReportsController
                 $xmlBadges[] = 'CAN';
             }
             $statusFiscal = (string) ($row['status_fiscal'] ?? '');
+            $tipo = (string) ($row['tipo_registro'] ?? '');
+            $origem = trim((string) ($row['origem'] ?? ''));
 
             $rowsHtml .= '<tr>'
                 . '<td class="nfse-nowrap">' . Ui::h($this->formatDate($eventDate, 'd/m/Y H:i')) . '</td>'
-                . '<td>' . ReportView::orDash((string) ($row['tipo_registro'] ?? '')) . '</td>'
-                . '<td>' . ($statusFiscal !== '' ? Ui::statusBadge($statusFiscal) : ReportView::orDash('')) . '</td>'
+                . '<td><div class="nfse-cell-stack">' . ($tipo !== '' ? Ui::badge($tipo, $tipoTones[strtoupper($tipo)] ?? 'neutro') : ReportView::orDash(''))
+                . ($statusFiscal !== '' ? '<span class="nfse-cell-meta">' . Ui::h(Ui::statusLabel($statusFiscal)) . '</span>' : '') . '</div></td>'
                 . '<td class="nfse-num">' . ReportView::orDash((string) ($row['numero_nf'] ?? '')) . '</td>'
-                . '<td class="nfse-break">' . Ui::h($this->resolveClientName($row)) . '</td>'
-                . '<td>' . ReportView::invoiceLink($invoiceId) . '</td>'
+                . '<td>' . ReportsPage::invoiceAndClient($invoiceId, $this->resolveClientName($row)) . '</td>'
                 . '<td class="nfse-num nfse-nowrap">' . Ui::h($this->formatMoney((float) ($row['invoice_total'] ?? 0), (string) ($row['currency_prefix'] ?? 'R$ '), (string) ($row['currency_suffix'] ?? ''))) . '</td>'
-                . '<td>' . ReportView::orDash((string) ($row['origem'] ?? '')) . '</td>'
+                . '<td>' . ($origem !== '' ? '<span class="nfse-mono">' . Ui::h($origem) . '</span>' : ReportView::orDash('')) . '</td>'
                 . '<td class="nfse-nowrap">' . ReportView::orDash(implode(' / ', $xmlBadges)) . '</td>'
                 . '</tr>';
         }
@@ -1005,15 +1331,78 @@ final class ReportsController
         ];
         $firstItem = $totalDocs > 0 ? ($offset + 1) : 0;
         $lastItem = min($offset + count($rows), $totalDocs);
-        echo ReportView::tableCard(
-            ['Data', 'Tipo', 'Status', ['NFS-e', 'nfse-num'], 'Cliente', 'Fatura', ['Valor', 'nfse-num'], 'Origem', 'XMLs'],
+        echo ReportsPage::tableCard(
+            'Documentos e eventos',
+            ReportsPage::count($totalDocs),
+            '',
+            '<span class="nfse-reltable__note">Consulta: este relatório não tem exportação</span>',
+            ['Data', 'Documento', ['NFS-e', 'nfse-num'], 'Fatura e cliente', ['Valor', 'nfse-num'], 'Origem', 'XMLs'],
             $rowsHtml,
-            'Nenhum registro fiscal encontrado para os critérios selecionados.',
-            '',
-            '',
-            $this->pagedFooter($firstItem, $lastItem, $totalDocs, 'registros', $baseParams, $page, $totalPages),
-            'nfse-rel-secao'
+            ['Nenhum registro fiscal encontrado para os critérios selecionados.'],
+            ReportsPage::footer(
+                Ui::rangeText($firstItem, $lastItem, $totalDocs, 'registros') . ' (1000 por página)',
+                '',
+                Ui::pager($baseParams, $page, $totalPages)
+            ),
+            'nfse-rel-historico'
         );
+    }
+
+    /**
+     * Paginação de uma tabela com parâmetro próprio (page, dps_page ou gap_page): links com $params.
+     *
+     * @param array<string, string|int> $params
+     */
+    private function pagedPager(array $params, int $page, int $totalPages, string $pageParam = 'page'): string
+    {
+        if ($pageParam === 'page') {
+            return Ui::pager($params, $page, $totalPages);
+        }
+        $link = static fn (int $p): string => 'addonmodules.php?' . http_build_query($params + [$pageParam => $p], '', '&', PHP_QUERY_RFC3986);
+
+        return '<span class="nfse-pager">'
+            . ($page > 1 ? Ui::button('Anterior', ['sm'], ['href' => $link($page - 1)]) : '<span class="nfse-btn nfse-btn--sm" aria-disabled="true">Anterior</span>')
+            . '<span class="nfse-pager__current">Página ' . $page . ' de ' . max(1, $totalPages) . '</span>'
+            . ($page < $totalPages ? Ui::button('Próxima', ['sm'], ['href' => $link($page + 1)]) : '<span class="nfse-btn nfse-btn--sm" aria-disabled="true">Próxima</span>')
+            . '</span>';
+    }
+
+    /**
+     * Abas internas de Integridade. DPS × API: a execução do mês (já lida pela página ou um SELECT pelo
+     * mês). Pasta de XMLs: o resultado da leitura só quando a própria aba leu a pasta ($xml); na aba DPS
+     * fica "Manual", sem ler o disco (não há resultado gravado da pasta).
+     *
+     * @param array<string, mixed>|null $run
+     * @param array{issues: int, files: int, orphans: int}|null $xml
+     */
+    private function integridadeTabs(string $activeTab, ?array $run, ?array $xml): string
+    {
+        $state = [];
+        if ($run === null) {
+            $state['auditoria_api_dps'] = ['count' => 'Sem execução', 'tone' => 'neutro', 'desc' => 'Nenhuma execução neste mês'];
+        } else {
+            $info = ReportsSummaryService::runInfo($run);
+            $date = $info['date'] !== '' ? $this->formatDate($info['date'], 'd/m') : '';
+            $badge = $info['running'] ? ['Em andamento', 'neutro'] : ($info['issues'] > 0 ? ['Atenção', 'warn'] : ['OK', 'ok']);
+            $state['auditoria_api_dps'] = [
+                'count' => $badge[0],
+                'tone' => $badge[1],
+                'desc' => 'Execução #' . (int) ($run['id'] ?? 0) . ($date !== '' ? ' em ' . $date : '') . ' · '
+                    . number_format($info['processed'], 0, ',', '.') . ' de ' . number_format($info['total'], 0, ',', '.') . ' DPS conferidas',
+            ];
+        }
+        if ($xml === null) {
+            $state['xml_auditoria'] = ['count' => 'Manual', 'tone' => 'neutro', 'desc' => 'Lida só ao abrir esta aba'];
+        } else {
+            $state['xml_auditoria'] = [
+                'count' => $xml['issues'] > 0 ? number_format($xml['issues'], 0, ',', '.') . ($xml['issues'] === 1 ? ' divergência' : ' divergências') : 'OK',
+                'tone' => $xml['issues'] > 0 ? 'warn' : 'ok',
+                'desc' => number_format($xml['files'], 0, ',', '.') . ($xml['files'] === 1 ? ' arquivo lido agora' : ' arquivos lidos agora') . ' · '
+                    . ($xml['orphans'] > 0 ? number_format($xml['orphans'], 0, ',', '.') . ($xml['orphans'] === 1 ? ' órfão' : ' órfãos') : 'nenhum órfão'),
+            ];
+        }
+
+        return ReportsPage::groupTabs($activeTab, $_GET, $state);
     }
 
     public function showRelatorioAuditoriaApiDps(bool $embedded = false): void
@@ -1075,32 +1464,45 @@ final class ReportsController
             $runId = (int) ($run['id'] ?? 0);
         }
 
-        $filterHidden = ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'auditoria_api_dps'];
-        if ($runId > 0 && is_array($run) && (string) ($run['audit_month'] ?? '') === $selectedMonth) {
+        $today = date('Y-m-d');
+        $hasRun = is_array($run) && (string) ($run['audit_month'] ?? '') === $selectedMonth;
+        echo ReportsPage::header('integridade', ReportsPage::monthPicker('auditoria_api_dps', $selectedMonth, [], $today));
+        // A aba Pasta de XMLs não é lida daqui (ela lê o disco): só "Manual".
+        echo $this->integridadeTabs('auditoria_api_dps', $hasRun ? $run : null, null);
+
+        $filterHidden = ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'auditoria_api_dps', 'mes' => $selectedMonth];
+        if ($runId > 0 && $hasRun) {
             $filterHidden['run_id'] = $runId;
         }
-        echo Ui::filterBar(
-            ['hidden' => $filterHidden],
-            Ui::field('Mês de referência', Ui::input('mes', $selectedMonth, 'month')),
-            Ui::button('Atualizar')
-            . Ui::button('Iniciar auditoria assíncrona', ['primary'], ['name' => 'start_auditoria', 'value' => '1'])
-            . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=auditoria_api_dps']),
-            'Filtro da auditoria DPS'
+        echo ReportsPage::filters(
+            $filterHidden,
+            '',
+            ReportsPage::url('auditoria_api_dps', ['mes' => $selectedMonth]),
+            'Filtro da auditoria DPS',
+            '',
+            '',
+            false,
+            'A conferência DPS × API mostra a última execução do mês; uma nova execução só começa em “Iniciar auditoria assíncrona”.',
+            'Atualizar'
         );
 
-        echo ReportView::infoCard(
+        // Começar a auditoria é sempre uma ação explícita (GET com start_auditoria=1), nunca um link de aba.
+        $startButton = ReportsPage::getButton('Iniciar auditoria assíncrona', ['tab' => 'auditoria_api_dps', 'mes' => $selectedMonth, 'start_auditoria' => '1'], ['primary']);
+        $whyFold = ReportsPage::fold(
             'Por que esta função existe',
-            [],
-            'Esta auditoria existe para conferir se as DPS geradas localmente foram reconhecidas pela API, identificar divergências entre a chave local e a chave retornada pela consulta oficial, e apontar possíveis lacunas na sequência da DPS que indiquem tentativas perdidas, falhas de persistência ou saltos sem evidência técnica.'
+            'Confere se as DPS locais foram reconhecidas pela API, se as chaves batem e se há saltos na numeração.',
+            '<p class="nfse-rel-note">Esta auditoria existe para conferir se as DPS geradas localmente foram reconhecidas pela API, identificar divergências entre a chave local e a chave retornada pela consulta oficial, e apontar possíveis lacunas na sequência da DPS que indiquem tentativas perdidas, falhas de persistência ou saltos sem evidência técnica.</p>'
         );
 
         if ($auditError !== null) {
-            echo Ui::callout('danger', 'Falha ao executar a auditoria API por DPS', $auditError);
+            echo Ui::callout('danger', 'Falha ao executar a auditoria API por DPS', $auditError, '<div class="nfse-actions nfse-relcallout__actions">' . $startButton . '</div>');
+            echo ReportsPage::folds($whyFold);
             return;
         }
 
         if (!is_array($run)) {
-            echo Ui::callout('info', 'Nenhuma execução neste mês', 'Selecione o mês desejado e clique em "Iniciar auditoria assíncrona" para criar uma execução em lotes da conferência por DPS.');
+            echo ReportsPage::note('Nenhuma execução neste mês', Ui::h('Clique em "Iniciar auditoria assíncrona" para criar uma execução em lotes da conferência por DPS.') . '<div class="nfse-actions nfse-relcallout__actions">' . $startButton . '</div>');
+            echo ReportsPage::folds($whyFold);
             return;
         }
 
@@ -1113,43 +1515,59 @@ final class ReportsController
             'ERRO_API' => (int) ($run['erro_api_count'] ?? 0),
             'SEM_ID_DPS' => (int) ($run['sem_id_dps_count'] ?? 0),
         ];
-        $issueTone = static fn (int $n, string $tone): string => $n > 0 ? $tone : '';
-        echo Ui::kpis([
-            ['label' => 'DPS locais', 'value' => (int) ($run['total_items'] ?? 0)],
-            ['label' => 'Processadas', 'value' => (int) ($run['processed_items'] ?? 0)],
-            ['label' => 'OK', 'value' => $statusCounts['OK'], 'tone' => $issueTone($statusCounts['OK'], 'ok')],
-            ['label' => 'Sem chave local', 'value' => $statusCounts['LOCAL_SEM_CHAVE']],
-            ['label' => 'Sem chave na API', 'value' => $statusCounts['SEM_CHAVE_API'], 'tone' => $issueTone($statusCounts['SEM_CHAVE_API'], 'warn')],
-            ['label' => 'Não encontradas', 'value' => $statusCounts['NAO_ENCONTRADA'], 'tone' => $issueTone($statusCounts['NAO_ENCONTRADA'], 'warn')],
-            ['label' => 'Divergentes', 'value' => $statusCounts['CHAVE_DIVERGENTE'], 'tone' => $issueTone($statusCounts['CHAVE_DIVERGENTE'], 'danger')],
-            ['label' => 'Erros API', 'value' => $statusCounts['ERRO_API'], 'tone' => $issueTone($statusCounts['ERRO_API'], 'danger')],
-            ['label' => 'Sem ID DPS', 'value' => $statusCounts['SEM_ID_DPS']],
+        $totalItems = (int) ($run['total_items'] ?? 0);
+        $processed = (int) ($run['processed_items'] ?? 0);
+        $runInfo = ReportsSummaryService::runInfo($run);
+        $runDate = $runInfo['date'] !== '' ? $this->formatDate($runInfo['date'], 'd/m') : '';
+        $others = $statusCounts['LOCAL_SEM_CHAVE'] + $statusCounts['SEM_CHAVE_API'] + $statusCounts['NAO_ENCONTRADA'] + $statusCounts['ERRO_API'] + $statusCounts['SEM_ID_DPS'];
+        $othersTone = $statusCounts['ERRO_API'] > 0 ? 'danger' : (($statusCounts['SEM_CHAVE_API'] + $statusCounts['NAO_ENCONTRADA']) > 0 ? 'warn' : '');
+        $gapCount = (int) ($run['gap_count'] ?? 0);
+        $first = ($run['first_number'] ?? null) !== null ? (string) $run['first_number'] : '';
+        $last = ($run['last_number'] ?? null) !== null ? (string) $run['last_number'] : '';
+        $currentSeq = ($run['current_sequence_last_number'] ?? null) !== null ? (string) $run['current_sequence_last_number'] : '-';
+        echo ReportsPage::kpis([
+            ['title' => 'DPS × API · execução #' . $runId . ($runDate !== '' ? ' (' . $runDate . ')' : ''), 'items' => [
+                ['label' => 'Processadas', 'value' => number_format($processed, 0, ',', '.') . ' de ' . number_format($totalItems, 0, ',', '.'), 'sub' => 'DPS locais do mês', 'tone' => $totalItems > 0 && $processed >= $totalItems ? 'ok' : ''],
+                ['label' => 'OK', 'value' => $statusCounts['OK'], 'sub' => 'chave local = chave na API', 'tone' => $statusCounts['OK'] > 0 ? 'ok' : ''],
+                ['label' => 'Divergentes', 'value' => $statusCounts['CHAVE_DIVERGENTE'], 'sub' => 'chave local diferente da API', 'tone' => $statusCounts['CHAVE_DIVERGENTE'] > 0 ? 'danger' : ''],
+                [
+                    'label' => 'Outros resultados',
+                    'value' => $others,
+                    'sub' => 'sem chave local ' . $statusCounts['LOCAL_SEM_CHAVE'] . ' · sem chave na API ' . $statusCounts['SEM_CHAVE_API'] . ' · não encontradas ' . $statusCounts['NAO_ENCONTRADA'] . ' · erros API ' . $statusCounts['ERRO_API'] . ' · sem ID DPS ' . $statusCounts['SEM_ID_DPS'],
+                    'tone' => $othersTone,
+                ],
+            ]],
+            ['title' => 'Sequência DPS', 'items' => [
+                ['label' => 'Faixa do mês', 'value' => $first !== '' || $last !== '' ? ($first !== '' ? $first : '-') . '–' . ($last !== '' ? $last : '-') : '-', 'sub' => 'último sequencial atual: ' . $currentSeq],
+                ['label' => 'Lacunas', 'value' => $gapCount, 'tone' => $gapCount > 0 ? 'warn' : 'ok'],
+            ]],
         ]);
 
         $status = (string) ($run['status'] ?? 'pending');
-        $progressPercent = (int) ($run['total_items'] ?? 0) > 0
-            ? round((((int) ($run['processed_items'] ?? 0)) / max(1, (int) ($run['total_items'] ?? 0))) * 100)
-            : 100;
+        $progressPercent = $totalItems > 0 ? (int) round(($processed / max(1, $totalItems)) * 100) : 100;
         $isRunning = $status === 'running' || $status === 'pending';
         $lastRunError = trim((string) ($run['last_error'] ?? ''));
-        echo '<section class="nfse-card nfse-card--pad nfse-rel-info" aria-labelledby="nfse-dps-execucao">';
-        echo '<div class="nfse-sechead"><div class="nfse-sechead__text"><h3 class="nfse-card__title" id="nfse-dps-execucao">Execução assíncrona</h3></div>';
-        echo '<div class="nfse-card__summary">Run ID <b>' . $runId . '</b> · Status <b id="dps-audit-status-label">' . Ui::h($status) . '</b></div></div>';
-        echo ReportView::progress((int) $progressPercent, 'dps-audit-progress-bar');
-        echo '<div id="dps-audit-progress-text" class="nfse-rel-note">' . (int) ($run['processed_items'] ?? 0) . ' de ' . (int) ($run['total_items'] ?? 0) . ' DPS processadas (' . $progressPercent . '%).</div>';
+        $runBody = '<div class="nfse-relrun">'
+            . '<div>Status <b id="dps-audit-status-label">' . Ui::h($status) . '</b>' . ($runDate !== '' ? ' · ' . Ui::h($runDate) : '') . '</div>'
+            . ReportView::progress($progressPercent, 'dps-audit-progress-bar')
+            . '<div id="dps-audit-progress-text">' . $processed . ' de ' . $totalItems . ' DPS processadas (' . $progressPercent . '%).</div>';
         if ($isRunning) {
-            echo '<div id="dps-audit-runtime-hint" class="nfse-rel-hint">Processamento em andamento por lotes curtos. Mantenha esta página aberta até a conclusão, pois os próximos lotes e as retentativas automáticas dependem desta aba ativa no navegador.</div>';
+            $runBody .= '<div id="dps-audit-runtime-hint" class="nfse-rel-hint">Processamento em andamento por lotes curtos. Mantenha esta página aberta até a conclusão, pois os próximos lotes e as retentativas automáticas dependem desta aba ativa no navegador.</div>';
         }
-        echo '<div id="dps-audit-retry-state" class="nfse-rel-hint"' . ($isRunning ? '' : ' hidden') . '></div>';
-        echo '<div id="dps-audit-last-error" class="nfse-rel-error"' . ($lastRunError !== '' ? '' : ' hidden') . '>' . Ui::h($lastRunError) . '</div>';
-        echo '</section>';
+        $runBody .= '<div id="dps-audit-retry-state" class="nfse-rel-hint"' . ($isRunning ? '' : ' hidden') . '></div>';
+        $runBody .= '<div id="dps-audit-last-error" class="nfse-rel-error"' . ($lastRunError !== '' ? '' : ' hidden') . '>' . Ui::h($lastRunError) . '</div>';
+        // Nova execução: o mesmo form GET (start_auditoria=1), junto da execução atual.
+        $runBody .= '<div class="nfse-actions nfse-relcallout__actions">' . $startButton . '</div>';
+        $runBody .= '</div>';
+        // Cor só quando a execução terminou com erro; em andamento ou concluída, bloco neutro.
+        echo $lastRunError !== '' && !$isRunning
+            ? Ui::callout('warn', 'Execução assíncrona #' . $runId, '', $runBody)
+            : ReportsPage::note('Execução assíncrona #' . $runId, $runBody);
 
-        echo ReportView::infoCard('Conferência da sequência DPS', [
-            ['Primeiro número no período', (string) (($run['first_number'] ?? null) !== null ? $run['first_number'] : '-')],
-            ['Último número no período', (string) (($run['last_number'] ?? null) !== null ? $run['last_number'] : '-')],
-            ['Lacunas', (int) ($run['gap_count'] ?? 0)],
-            ['Último sequencial atual', (string) (($run['current_sequence_last_number'] ?? null) !== null ? $run['current_sequence_last_number'] : '-')],
-        ]);
+        echo ReportsPage::folds(
+            $whyFold,
+            ReportsPage::fold('Avisos possíveis', '“Nenhuma execução neste mês”, “Falha ao executar a auditoria API por DPS” e, na pasta de XMLs, “NFS-e órfã cancelada”.')
+        );
 
         $statusLabelMap = [
             'OK' => ['OK', 'ok'],
@@ -1170,47 +1588,6 @@ final class ReportsController
             $dpsPage = $dpsPages;
         }
         $dpsRows = $repo->listResults($runId, 'DPS', $dpsPerPage, ($dpsPage - 1) * $dpsPerPage);
-
-        $dpsHtml = '';
-        foreach ($dpsRows as $row) {
-            $statusKey = (string) ($row['audit_status'] ?? 'SEM_ID_DPS');
-            $statusMeta = $statusLabelMap[$statusKey] ?? [$statusKey, ''];
-            $eventDate = (string) (($row['event_date'] ?? '') !== '' ? $row['event_date'] : (($row['created_at'] ?? '') !== '' ? $row['created_at'] : ''));
-            $localChave = trim((string) ($row['local_chave_acesso'] ?? ''));
-            $apiChave = trim((string) ($row['api_chave_acesso'] ?? ''));
-            $message = trim((string) ($row['audit_message'] ?? ''));
-
-            $dpsHtml .= '<tr>'
-                . '<td class="nfse-nowrap">' . Ui::h($this->formatDate($eventDate, 'd/m/Y H:i')) . '</td>'
-                . '<td>' . ReportView::invoiceLink((int) ($row['invoiceid'] ?? 0)) . '</td>'
-                . '<td class="nfse-break">' . Ui::h($this->resolveClientName($row)) . '</td>'
-                . '<td class="nfse-break nfse-mono">' . ReportView::orDash((string) ($row['id_dps'] ?? '')) . '</td>'
-                . '<td class="nfse-num">' . ReportView::orDash((string) (($row['numero_dps'] ?? null) !== null ? $row['numero_dps'] : '')) . '</td>'
-                . '<td class="nfse-num">' . ReportView::orDash((string) ($row['numero_nf'] ?? '')) . '</td>'
-                . '<td><div class="nfse-cell-stack">' . Ui::badge((string) $statusMeta[0], (string) $statusMeta[1])
-                . ($message !== '' ? '<span class="nfse-cell-meta">' . Ui::h($message) . '</span>' : '') . '</div></td>'
-                . '<td class="nfse-break nfse-mono"><div>Local: ' . Ui::h($localChave !== '' ? $localChave : '-') . '</div><div>API: ' . Ui::h($apiChave !== '' ? $apiChave : '-') . '</div></td>'
-                . '</tr>';
-        }
-        $baseDpsParams = [
-            'module' => 'OpenNfse',
-            'action' => 'relatorios',
-            'tab' => 'auditoria_api_dps',
-            'mes' => $selectedMonth,
-            'run_id' => $runId,
-            'gap_page' => $gapPage,
-        ];
-        $dpsFirst = $dpsTotal > 0 ? (($dpsPage - 1) * $dpsPerPage + 1) : 0;
-        $dpsLast = min(($dpsPage - 1) * $dpsPerPage + count($dpsRows), $dpsTotal);
-        echo ReportView::tableCard(
-            ['Data', 'Fatura', 'Cliente', 'ID DPS', ['Seq.', 'nfse-num'], ['NFS-e', 'nfse-num'], 'Status', 'Chave local / API'],
-            $dpsHtml,
-            'Nenhuma emissão com DPS foi encontrada no período selecionado.',
-            'Conferência local vs API por DPS',
-            '',
-            $this->pagedFooter($dpsFirst, $dpsLast, $dpsTotal, 'DPS', $baseDpsParams, $dpsPage, $dpsPages, '', 'dps_page'),
-            'nfse-dps-conferencia'
-        );
 
         $gapPerPage = 100;
         $gapTotal = $repo->countResults($runId, 'GAP');
@@ -1239,15 +1616,61 @@ final class ReportsController
         ];
         $gapFirst = $gapTotal > 0 ? (($gapPage - 1) * $gapPerPage + 1) : 0;
         $gapLast = min(($gapPage - 1) * $gapPerPage + count($gapRows), $gapTotal);
-        echo ReportView::tableCard(
+        // Ordem de antes: DPS conferidas primeiro, lacunas depois.
+        $gapCard = ReportsPage::tableCard(
+            'Lacunas na sequência DPS',
+            ReportsPage::count($gapTotal),
+            $gapTotal > 0 ? 'warn' : 'ok',
+            '',
             [['Seq.', 'nfse-num'], 'ID DPS esperado', 'Classificação', ['Evidências', 'nfse-num'], 'Leitura'],
             $gapHtml,
-            'Nenhuma lacuna foi identificada na sequência das DPS do período.',
-            'Lacunas na sequência DPS',
-            '',
-            $this->pagedFooter($gapFirst, $gapLast, $gapTotal, 'lacunas', $baseGapParams, $gapPage, $gapPages, '', 'gap_page'),
+            ['Nenhuma lacuna na sequência das DPS do período', 'A numeração das DPS do mês não tem saltos.'],
+            ReportsPage::footer(Ui::rangeText($gapFirst, $gapLast, $gapTotal, 'lacunas') . ($gapTotal > 0 ? ' (100 por página)' : ''), '', $this->pagedPager($baseGapParams, $gapPage, $gapPages, 'gap_page')),
             'nfse-dps-lacunas'
         );
+
+        $dpsHtml = '';
+        foreach ($dpsRows as $row) {
+            $statusKey = (string) ($row['audit_status'] ?? 'SEM_ID_DPS');
+            $statusMeta = $statusLabelMap[$statusKey] ?? [$statusKey, ''];
+            $eventDate = (string) (($row['event_date'] ?? '') !== '' ? $row['event_date'] : (($row['created_at'] ?? '') !== '' ? $row['created_at'] : ''));
+            $localChave = trim((string) ($row['local_chave_acesso'] ?? ''));
+            $apiChave = trim((string) ($row['api_chave_acesso'] ?? ''));
+            $message = trim((string) ($row['audit_message'] ?? ''));
+
+            $dpsHtml .= '<tr>'
+                . '<td class="nfse-nowrap">' . Ui::h($this->formatDate($eventDate, 'd/m/Y H:i')) . '</td>'
+                . '<td>' . ReportsPage::invoiceAndClient((int) ($row['invoiceid'] ?? 0), $this->resolveClientName($row)) . '</td>'
+                . '<td class="nfse-break nfse-mono">' . ReportView::orDash((string) ($row['id_dps'] ?? '')) . '</td>'
+                . '<td class="nfse-num">' . ReportView::orDash((string) (($row['numero_dps'] ?? null) !== null ? $row['numero_dps'] : '')) . '</td>'
+                . '<td class="nfse-num">' . ReportView::orDash((string) ($row['numero_nf'] ?? '')) . '</td>'
+                . '<td><div class="nfse-cell-stack">' . Ui::badge((string) $statusMeta[0], (string) $statusMeta[1])
+                . ($message !== '' ? '<span class="nfse-cell-meta">' . Ui::h($message) . '</span>' : '') . '</div></td>'
+                . '<td class="nfse-break nfse-mono"><div>Local: ' . Ui::h($localChave !== '' ? $localChave : '-') . '</div><div>API: ' . Ui::h($apiChave !== '' ? $apiChave : '-') . '</div></td>'
+                . '</tr>';
+        }
+        $baseDpsParams = [
+            'module' => 'OpenNfse',
+            'action' => 'relatorios',
+            'tab' => 'auditoria_api_dps',
+            'mes' => $selectedMonth,
+            'run_id' => $runId,
+            'gap_page' => $gapPage,
+        ];
+        $dpsFirst = $dpsTotal > 0 ? (($dpsPage - 1) * $dpsPerPage + 1) : 0;
+        $dpsLast = min(($dpsPage - 1) * $dpsPerPage + count($dpsRows), $dpsTotal);
+        echo ReportsPage::tableCard(
+            'DPS conferidas na API',
+            ReportsPage::count($dpsTotal),
+            '',
+            '',
+            ['Data', 'Fatura e cliente', 'ID DPS', ['Seq.', 'nfse-num'], ['NFS-e', 'nfse-num'], 'Resultado', 'Chave local / API'],
+            $dpsHtml,
+            ['Nenhuma emissão com DPS foi encontrada no período selecionado.'],
+            ReportsPage::footer(Ui::rangeText($dpsFirst, $dpsLast, $dpsTotal, 'DPS') . ($dpsTotal > 0 ? ' (100 por página)' : ''), '', $this->pagedPager($baseDpsParams, $dpsPage, $dpsPages, 'dps_page')),
+            'nfse-dps-conferencia'
+        );
+        echo $gapCard;
 
         if ($status === 'running' || $status === 'pending') {
             $ajaxBaseUrl = 'addonmodules.php?' . http_build_query([
@@ -1588,68 +2011,61 @@ final class ReportsController
             $this->redirectRelatorios('logs');
         }
 
+        $today = date('Y-m-d');
+        // Logs abrem em "Todas as datas", como antes; o período só filtra quando escolhido.
+        $period = ReportsPage::rangePeriod($_REQUEST, $today, 'todas');
+        $dataInicial = $period['start'];
+        $dataFinal = $period['end'];
         $invoiceFilter = trim((string) ($_REQUEST['invoiceid'] ?? ''));
         $tipoFilter = trim((string) ($_REQUEST['tipo'] ?? ''));
-        $dataInicial = trim((string) ($_REQUEST['data_inicial'] ?? ''));
-        $dataFinal = trim((string) ($_REQUEST['data_final'] ?? ''));
+        $grupo = self::logsGrupo($_REQUEST['grupo'] ?? '');
         $qFilter = trim((string) ($_REQUEST['q'] ?? ''));
         $page = (int) ($_REQUEST['page'] ?? 1);
         if ($page < 1) {
             $page = 1;
         }
         $perPage = 50;
-        $offset = ($page - 1) * $perPage;
 
-        $buildQuery = static function () use ($invoiceFilter, $tipoFilter, $dataInicial, $dataFinal, $qFilter) {
-            $q = Capsule::table('mod_opennfse_logs as l')
-                ->leftJoin('mod_opennfse_notas as n', 'n.id', '=', 'l.nota_id');
-
-            if ($invoiceFilter !== '' && ctype_digit($invoiceFilter)) {
-                $invoiceId = (int) $invoiceFilter;
-                $q->where(static function ($w) use ($invoiceId) {
-                    $w->where('n.invoiceid', $invoiceId)
-                        ->orWhere('l.request', 'like', '%"invoiceid":' . $invoiceId . '%')
-                        ->orWhere('l.request', 'like', '%"invoiceid": ' . $invoiceId . '%')
-                        ->orWhere('l.response', 'like', '%"invoiceid":' . $invoiceId . '%')
-                        ->orWhere('l.response', 'like', '%"invoiceid": ' . $invoiceId . '%');
-                });
-            }
-
-            if ($tipoFilter !== '') {
-                $q->where('l.tipo', $tipoFilter);
-            }
-
-            if ($dataInicial !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataInicial)) {
-                $q->where('l.created_at', '>=', $dataInicial . ' 00:00:00');
-            }
-            if ($dataFinal !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataFinal)) {
-                $q->where('l.created_at', '<=', $dataFinal . ' 23:59:59');
-            }
-
-            if ($qFilter !== '') {
-                $q->where(static function ($w) use ($qFilter) {
-                    $w->where('l.request', 'like', '%' . $qFilter . '%')
-                        ->orWhere('l.response', 'like', '%' . $qFilter . '%');
-                });
-            }
-
-            return $q;
+        $buildQuery = static function () use ($invoiceFilter, $tipoFilter, $grupo, $dataInicial, $dataFinal, $qFilter) {
+            return self::logsQuery($invoiceFilter, $tipoFilter, $grupo, $dataInicial, $dataFinal, $qFilter);
         };
 
+        // Contagem por tipo: no período, pela faixa de ids (chave primária, como periodSummary); em
+        // "Todas as datas", um GROUP BY tipo na tabela, que também dá a lista de tipos do filtro.
+        $logRepo = new LogRepository();
+        $idRange = null;
+        $typeCounts = [];
         $tipoOptions = [];
+        $latest = null;
         try {
-            $tipoRows = Capsule::table('mod_opennfse_logs')->select('tipo')->distinct()->orderBy('tipo', 'asc')->limit(200)->get();
-            foreach ($tipoRows as $r) {
-                $t = trim((string) ($r->tipo ?? ''));
-                if ($t !== '') {
-                    $tipoOptions[] = $t;
-                }
+            if ($period['key'] !== 'todas') {
+                $idRange = $logRepo->periodIdRange($dataInicial, $dataFinal !== '' ? $dataFinal : $today);
             }
+            $typeCounts = $logRepo->countByType($idRange);
+            if ($idRange === null) {
+                $latest = $logRepo->latest();
+            } elseif ($idRange[1] > 0 && $idRange[0] < $idRange[1]) {
+                $latest = $logRepo->latest($idRange[1]);
+            }
+        } catch (\Throwable $e) {
+            $typeCounts = [];
+        }
+        try {
+            // O filtro "Tipo exato" lista todos os tipos distintos da tabela, como antes.
+            $tipoOptions = $idRange === null && $typeCounts !== [] ? array_keys($typeCounts) : $logRepo->distinctTypes();
         } catch (\Throwable $e) {
             $tipoOptions = [];
         }
+        if ($tipoFilter !== '' && !in_array($tipoFilter, $tipoOptions, true)) {
+            $tipoOptions[] = $tipoFilter;
+        }
 
         $total = (int) $buildQuery()->count('l.id');
+        $totalPages = max(1, (int) ceil($total / $perPage));
+        if ($page > $totalPages) {
+            $page = $totalPages;
+        }
+        $offset = ($page - 1) * $perPage;
         $rows = $buildQuery()
             ->select([
                 'l.id',
@@ -1665,20 +2081,64 @@ final class ReportsController
             ->limit($perPage)
             ->get();
 
+        $keep = ['grupo' => $grupo, 'invoiceid' => $invoiceFilter, 'tipo' => $tipoFilter, 'q' => $qFilter];
+        echo ReportsPage::header('logs', ReportsPage::rangePicker('logs', $period, array_keys(ReportsPage::RANGE_OPTIONS), $keep, $today));
+
+        // Contagens por grupo saem da contagem por tipo; com fatura, tipo ou busca, elas não batem com a lista e somem.
+        $showCounts = $invoiceFilter === '' && $tipoFilter === '' && $qFilter === '';
+        $groupCounts = ['' => array_sum($typeCounts)];
+        $errorCount = 0;
+        foreach ($typeCounts as $tipo => $n) {
+            $key = LogRepository::groupOf($tipo);
+            if ($key !== '') {
+                $groupCounts[$key] = ($groupCounts[$key] ?? 0) + $n;
+            }
+            if (LogRepository::isErrorType($tipo)) {
+                $errorCount += $n;
+            }
+        }
+        $groups = ['' => ['label' => 'Todos', 'desc' => 'Todos os tipos']] + LogRepository::GROUPS;
+        $items = [];
+        foreach ($groups as $key => $group) {
+            $n = (int) ($groupCounts[$key] ?? 0);
+            $items[] = [
+                'label' => $group['label'],
+                'desc' => $group['desc'],
+                'href' => ReportsPage::url('logs', $_GET, ['grupo' => $key, 'invoiceid' => $invoiceFilter, 'q' => $qFilter]),
+                'current' => $key === $grupo,
+                'count' => $showCounts ? ReportsPage::count($n) : '',
+                'tone' => 'neutro',
+            ];
+        }
+        echo ReportsPage::tabs($items, 'Grupos de tipo');
+
         $tipoSelect = ['' => 'Todos os tipos'];
         foreach ($tipoOptions as $t) {
             $tipoSelect[$t] = $t;
         }
-        echo Ui::filterBar(
-            ['hidden' => ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'logs']],
-            Ui::field('Data inicial', Ui::input('data_inicial', $dataInicial, 'date'))
-            . Ui::field('Data final', Ui::input('data_final', $dataFinal, 'date'))
-            . Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'ID da fatura'], 'nfse-input--w-sm'))
-            . Ui::field('Tipo', Ui::select('tipo', $tipoSelect, $tipoFilter, [], 'nfse-input--w-md'))
-            . Ui::field('Buscar em request/response', Ui::input('q', $qFilter, 'text', ['placeholder' => 'Texto no request ou response'], 'nfse-input--w-lg')),
-            Ui::button('Filtrar', ['primary']) . Ui::button('Limpar', ['ghost'], ['href' => 'addonmodules.php?module=OpenNfse&action=relatorios&tab=logs']),
-            'Filtros dos logs'
+        echo ReportsPage::filters(
+            ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => 'logs', 'grupo' => $grupo] + ReportsPage::periodParams($period),
+            Ui::field('Fatura', Ui::input('invoiceid', $invoiceFilter, 'text', ['placeholder' => 'ID da fatura'], 'nfse-input--w-sm'))
+            . ReportsPage::wideField('Buscar em request/response', Ui::input('q', $qFilter, 'text', ['placeholder' => 'Texto no request ou response'])),
+            ReportsPage::url('logs', []),
+            'Filtros dos logs',
+            Ui::field('Tipo exato', Ui::select('tipo', $tipoSelect, $tipoFilter, [], 'nfse-input--w-md')),
+            'Tipo exato',
+            $tipoFilter !== ''
         );
+
+        $latestValue = '-';
+        $latestSub = '';
+        if (is_array($latest) && $latest['id'] > 0) {
+            $latestValue = $this->formatDate($latest['created_at'], 'd/m H:i');
+            $latestSub = '#' . $latest['id'] . ($latest['invoiceid'] > 0 ? ' · fatura #' . $latest['invoiceid'] : '') . ' · ' . $latest['tipo'];
+        }
+        $totalPeriod = (int) $groupCounts[''];
+        echo ReportsPage::kpis([['items' => [
+            ['label' => $period['key'] === 'todas' ? 'Registros' : 'Registros no período', 'value' => $totalPeriod, 'sub' => 'todos os tipos'],
+            ['label' => 'Registros de erro', 'value' => $errorCount, 'sub' => 'tipos com ERRO, ERROR, FALHA ou FAIL', 'tone' => $errorCount > 0 ? 'danger' : ''],
+            ['label' => 'Último registro', 'value' => $latestValue, 'sub' => $latestSub],
+        ]]]);
 
         $extractInvoiceId = static function (?string $json): ?int {
             $json = (string) $json;
@@ -1716,7 +2176,7 @@ final class ReportsController
             $rowsHtml .= '<tr>'
                 . '<td class="nfse-num">' . $id . '</td>'
                 . '<td class="nfse-nowrap">' . Ui::h($created) . '</td>'
-                . '<td class="nfse-break">' . Ui::h($tipo) . '</td>'
+                . '<td class="nfse-break">' . (LogRepository::isErrorType($tipo) ? Ui::badge($tipo, 'erro') : '<span class="nfse-mono">' . Ui::h($tipo) . '</span>') . '</td>'
                 . '<td>' . ReportView::invoiceLink($invoiceId) . '</td>'
                 . '<td>' . $preview($req, 'Request do log ' . $id) . '</td>'
                 . '<td>' . $preview($resp, 'Response do log ' . $id) . '</td>'
@@ -1724,51 +2184,86 @@ final class ReportsController
                 . '</tr>';
         }
 
-        $totalPages = (int) ceil($total / $perPage);
-        if ($totalPages < 1) {
-            $totalPages = 1;
-        }
-        if ($page > $totalPages) {
-            $page = $totalPages;
-        }
-
         $baseParams = [
             'module' => 'OpenNfse',
             'action' => 'relatorios',
             'tab' => 'logs',
+            'grupo' => $grupo,
             'invoiceid' => $invoiceFilter,
             'tipo' => $tipoFilter,
-            'data_inicial' => $dataInicial,
-            'data_final' => $dataFinal,
             'q' => $qFilter,
-        ];
+        ] + ReportsPage::periodParams($period);
         $firstItem = $total > 0 ? ($offset + 1) : 0;
         $lastItem = min($offset + count($rows), $total);
-        echo ReportView::tableCard(
+        echo ReportsPage::tableCard(
+            $grupo !== '' ? 'Registros · ' . LogRepository::GROUPS[$grupo]['label'] : 'Registros',
+            ReportsPage::count($total),
+            '',
+            $this->postButton('relatoriosExport', 'Exportar CSV', [
+                'tab' => 'logs',
+                'data_inicial' => $dataInicial,
+                'data_final' => $dataFinal,
+                'grupo' => $grupo,
+                'invoiceid' => $invoiceFilter,
+                'tipo' => $tipoFilter,
+                'q' => $qFilter,
+            ], 'nfse-btn'),
             [['ID', 'nfse-num'], 'Data', 'Tipo', 'Fatura', 'Request', 'Response', ''],
             $rowsHtml,
-            'Nenhum log encontrado para os critérios selecionados.',
-            '',
-            '',
-            $this->pagedFooter(
-                $firstItem,
-                $lastItem,
-                $total,
-                'logs',
-                $baseParams,
-                $page,
-                $totalPages,
-                $this->postButton('relatoriosExport', 'Exportar CSV', [
-                    'tab' => 'logs',
-                    'data_inicial' => $dataInicial,
-                    'data_final' => $dataFinal,
-                    'invoiceid' => $invoiceFilter,
-                    'tipo' => $tipoFilter,
-                    'q' => $qFilter,
-                ])
-            ),
-            'nfse-rel-secao'
+            ['Nenhum log encontrado para os critérios selecionados.'],
+            ReportsPage::footer(Ui::rangeText($firstItem, $lastItem, $total, 'logs') . ' (50 por página)', '', Ui::pager($baseParams, $page, $totalPages)),
+            'nfse-rel-logs'
         );
+    }
+
+    /** Grupo de tipo pedido na tela de Logs (chave de LogRepository::GROUPS) ou '' (todos). */
+    public static function logsGrupo(mixed $value): string
+    {
+        $value = is_scalar($value) ? trim((string) $value) : '';
+
+        return isset(LogRepository::GROUPS[$value]) ? $value : '';
+    }
+
+    /**
+     * Consulta da lista e do CSV de Logs, com os mesmos filtros.
+     *
+     * @return mixed query builder
+     */
+    private static function logsQuery(string $invoiceFilter, string $tipoFilter, string $grupo, string $dataInicial, string $dataFinal, string $qFilter)
+    {
+        // O download do ZIP do Fechamento fica na tabela, mas não é requisição à API.
+        $q = Capsule::table('mod_opennfse_logs as l')
+            ->leftJoin('mod_opennfse_notas as n', 'n.id', '=', 'l.nota_id')
+            ->whereNotIn('l.tipo', LogRepository::NOT_API_TYPES);
+
+        if ($invoiceFilter !== '' && ctype_digit($invoiceFilter)) {
+            $invoiceId = (int) $invoiceFilter;
+            $q->where(static function ($w) use ($invoiceId) {
+                $w->where('n.invoiceid', $invoiceId)
+                    ->orWhere('l.request', 'like', '%"invoiceid":' . $invoiceId . '%')
+                    ->orWhere('l.request', 'like', '%"invoiceid": ' . $invoiceId . '%')
+                    ->orWhere('l.response', 'like', '%"invoiceid":' . $invoiceId . '%')
+                    ->orWhere('l.response', 'like', '%"invoiceid": ' . $invoiceId . '%');
+            });
+        }
+        if ($tipoFilter !== '') {
+            $q->where('l.tipo', $tipoFilter);
+        }
+        LogRepository::applyGroupFilter($q, $grupo);
+        if ($dataInicial !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataInicial)) {
+            $q->where('l.created_at', '>=', $dataInicial . ' 00:00:00');
+        }
+        if ($dataFinal !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataFinal)) {
+            $q->where('l.created_at', '<=', $dataFinal . ' 23:59:59');
+        }
+        if ($qFilter !== '') {
+            $q->where(static function ($w) use ($qFilter) {
+                $w->where('l.request', 'like', '%' . $qFilter . '%')
+                    ->orWhere('l.response', 'like', '%' . $qFilter . '%');
+            });
+        }
+
+        return $q;
     }
 
 
@@ -1798,11 +2293,19 @@ final class ReportsController
         }
 
         if ($tab === 'auditoria') {
-            [$selectedMonth, $dataInicial, $dataFinal] = $this->resolveAuditoriaMonthRange(trim((string) ($_REQUEST['mes'] ?? '')));
+            // Período da tela (datas ou periodo=todas); só mes, ou nada, continua sendo o mês (o atual sem mes).
+            $dataInicial = trim((string) ($_REQUEST['data_inicial'] ?? ''));
+            $dataFinal = trim((string) ($_REQUEST['data_final'] ?? ''));
+            if ((string) ($_REQUEST['periodo'] ?? '') === 'todas') {
+                $dataInicial = $dataFinal = '';
+            } elseif ($dataInicial === '' && $dataFinal === '') {
+                [, $dataInicial, $dataFinal] = $this->resolveAuditoriaMonthRange(trim((string) ($_REQUEST['mes'] ?? '')));
+            }
             $rows = (new ReportRepository())->listAuditoriaInvoices([
                 'data_inicial' => $dataInicial,
                 'data_final' => $dataFinal,
                 'gateways' => array_keys($this->getAuditoriaActiveGatewayMap()),
+                'cliente' => mb_substr(trim((string) ($_REQUEST['cliente'] ?? '')), 0, 120, 'UTF-8'),
             ], 5000);
             $gatewayMap = $this->getAuditoriaActiveGatewayMap();
 
@@ -1830,6 +2333,11 @@ final class ReportsController
                 'data_final' => $dataFinal,
                 'cliente' => $cliente,
             ], 5000);
+            // Visão da tela (Erro na API ou Rejeitadas): a mesma regra de ReportRepository::falhaTipo().
+            $visao = self::falhasVisao($_REQUEST['visao'] ?? '');
+            if ($visao !== '') {
+                $rows = array_values(array_filter($rows, static fn (array $r): bool => ReportRepository::falhaTipo($r) === $visao));
+            }
 
             fputcsv($out, ['data', 'cliente', 'invoiceid', 'erro'], ';');
             foreach ($rows as $r) {
@@ -1872,40 +2380,14 @@ final class ReportsController
         }
 
         if ($tab === 'logs') {
-            $invoiceFilter = trim((string) ($_REQUEST['invoiceid'] ?? ''));
-            $tipoFilter = trim((string) ($_REQUEST['tipo'] ?? ''));
-            $dataInicial = trim((string) ($_REQUEST['data_inicial'] ?? ''));
-            $dataFinal = trim((string) ($_REQUEST['data_final'] ?? ''));
-            $qFilter = trim((string) ($_REQUEST['q'] ?? ''));
-
-            $q = Capsule::table('mod_opennfse_logs as l')
-                ->leftJoin('mod_opennfse_notas as n', 'n.id', '=', 'l.nota_id');
-
-            if ($invoiceFilter !== '' && ctype_digit($invoiceFilter)) {
-                $invoiceId = (int) $invoiceFilter;
-                $q->where(static function ($w) use ($invoiceId) {
-                    $w->where('n.invoiceid', $invoiceId)
-                        ->orWhere('l.request', 'like', '%"invoiceid":' . $invoiceId . '%')
-                        ->orWhere('l.request', 'like', '%"invoiceid": ' . $invoiceId . '%')
-                        ->orWhere('l.response', 'like', '%"invoiceid":' . $invoiceId . '%')
-                        ->orWhere('l.response', 'like', '%"invoiceid": ' . $invoiceId . '%');
-                });
-            }
-            if ($tipoFilter !== '') {
-                $q->where('l.tipo', $tipoFilter);
-            }
-            if ($dataInicial !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataInicial)) {
-                $q->where('l.created_at', '>=', $dataInicial . ' 00:00:00');
-            }
-            if ($dataFinal !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dataFinal)) {
-                $q->where('l.created_at', '<=', $dataFinal . ' 23:59:59');
-            }
-            if ($qFilter !== '') {
-                $q->where(static function ($w) use ($qFilter) {
-                    $w->where('l.request', 'like', '%' . $qFilter . '%')
-                        ->orWhere('l.response', 'like', '%' . $qFilter . '%');
-                });
-            }
+            $q = self::logsQuery(
+                trim((string) ($_REQUEST['invoiceid'] ?? '')),
+                trim((string) ($_REQUEST['tipo'] ?? '')),
+                self::logsGrupo($_REQUEST['grupo'] ?? ''),
+                trim((string) ($_REQUEST['data_inicial'] ?? '')),
+                trim((string) ($_REQUEST['data_final'] ?? '')),
+                trim((string) ($_REQUEST['q'] ?? ''))
+            );
 
             $rows = $q->select(['l.id', 'l.tipo', 'l.created_at', 'n.invoiceid as invoiceid', 'l.request', 'l.response'])
                 ->orderBy('l.id', 'desc')
@@ -2054,6 +2536,10 @@ final class ReportsController
             throw new NfseModuleException('Nenhum XML foi encontrado para exportação em lote.');
         }
 
+        if ($useCompetenciaLayout) {
+            self::recordCompetenciaZipDownload($filters, $added, count($documents));
+        }
+
         $filename = $useCompetenciaLayout
             ? $this->buildCompetenciaZipFilename($dataInicial)
             : 'nfse_xml_' . $tab . '_' . date('Ymd_His') . '.zip';
@@ -2063,6 +2549,35 @@ final class ReportsController
         readfile($zipPath);
         @unlink($zipPath);
         exit;
+    }
+
+    /**
+     * Registra o download do ZIP por competência que deu certo (Fechamento), só quando é o fechamento
+     * completo: os parâmetros exatos de competenciaZipParams() de um mês inteiro, sem filtro de fatura ou
+     * cliente. Grava a competência, o admin da sessão, os XMLs que entraram no ZIP e os documentos.
+     * Uma falha no registro não impede o download.
+     *
+     * @param array<string, string> $filters invoiceid, data_inicial, data_final, status e cliente do pedido
+     */
+    public static function recordCompetenciaZipDownload(array $filters, int $xmls, int $documents, ?FechamentoZipRepository $repo = null): void
+    {
+        $start = (string) ($filters['data_inicial'] ?? '');
+        if (preg_match('/^(\d{4}-\d{2})-01$/', $start, $m) !== 1 || !DashboardPeriod::isFullMonth($start, (string) ($filters['data_final'] ?? ''))) {
+            return;
+        }
+        $expected = array_intersect_key(self::competenciaZipParams($start, (string) $filters['data_final']), array_flip(['invoiceid', 'data_inicial', 'data_final', 'status', 'cliente']));
+        $given = [];
+        foreach (array_keys($expected) as $key) {
+            $given[$key] = (string) ($filters[$key] ?? '');
+        }
+        if ($given !== $expected) {
+            return;
+        }
+        try {
+            ($repo ?? new FechamentoZipRepository())->record($m[1], (int) ($_SESSION['adminid'] ?? 0), $xmls, $documents);
+        } catch (\Throwable $e) {
+            // O ZIP sai mesmo sem o registro.
+        }
     }
 
     private function ensureFiscalHistoryReady(): void
@@ -2180,8 +2695,12 @@ final class ReportsController
         return '';
     }
 
+    /** Leituras da pasta de XMLs feitas nesta requisição (buildXmlAuditData); os testes conferem que a aba DPS não lê. */
+    public static int $xmlAuditDiskReads = 0;
+
     private function buildXmlAuditData(string $selectedMonth): array
     {
+        self::$xmlAuditDiskReads++;
         $config = (new ConfigRepository())->get();
         $environment = trim((string) ($config['environment'] ?? ''));
         $serie = trim((string) ($config['serie_dps'] ?? ''));
@@ -2541,6 +3060,17 @@ final class ReportsController
 
     private function buildRecentCompetenciaZipPresets(): array
     {
+        return self::recentCompetenciaPresets();
+    }
+
+    /**
+     * Os 3 últimos meses fechados antes do mês de $today (padrão: hoje), do mais antigo ao mais recente:
+     * label, data_inicial e data_final. Usado nos atalhos da aba Emitidas e no Fechamento contábil.
+     *
+     * @return array<int, array{label: string, data_inicial: string, data_final: string}>
+     */
+    public static function recentCompetenciaPresets(?string $today = null): array
+    {
         $presets = [];
         $monthNames = [
             1 => 'Janeiro',
@@ -2558,7 +3088,9 @@ final class ReportsController
         ];
 
         try {
-            $base = new \DateTimeImmutable('first day of this month');
+            $base = $today === null
+                ? new \DateTimeImmutable('first day of this month')
+                : (new \DateTimeImmutable($today))->modify('first day of this month');
             for ($offset = 3; $offset >= 1; $offset--) {
                 $monthStart = $base->modify('-' . $offset . ' month');
                 if (!$monthStart instanceof \DateTimeImmutable) {
@@ -2628,11 +3160,35 @@ final class ReportsController
 
     private function buildCompetenciaZipFilename(string $dataInicial): string
     {
-        $competencia = $this->extractCompetenciaMonthToken($dataInicial);
-        return 'nfse_xml_' . $competencia . '.zip';
+        return self::competenciaZipFilename($dataInicial);
     }
 
-    private function extractCompetenciaMonthToken(string $dataInicial): string
+    /** Nome do ZIP por competência (nfse_xml_MMAAAA.zip), o mesmo do download. */
+    public static function competenciaZipFilename(string $dataInicial): string
+    {
+        return 'nfse_xml_' . self::extractCompetenciaMonthToken($dataInicial) . '.zip';
+    }
+
+    /**
+     * Parâmetros do POST relatoriosExportZip por competência: os mesmos dos atalhos da aba Emitidas e do
+     * card Fechamento contábil do resumo.
+     *
+     * @return array<string, string>
+     */
+    public static function competenciaZipParams(string $dataInicial, string $dataFinal, string $invoiceFilter = ''): array
+    {
+        return [
+            'tab' => 'emitidas',
+            'invoiceid' => $invoiceFilter,
+            'data_inicial' => $dataInicial,
+            'data_final' => $dataFinal,
+            'status' => 'EMITIDA,CANCELADA',
+            'cliente' => '',
+            'zip_layout' => 'competencia',
+        ];
+    }
+
+    private static function extractCompetenciaMonthToken(string $dataInicial): string
     {
         $dataInicial = trim($dataInicial);
         if (preg_match('/^(\d{4})-(\d{2})-\d{2}$/', $dataInicial, $matches)) {
