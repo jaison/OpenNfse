@@ -72,6 +72,10 @@ final class ReportsSummaryView
         };
         $next = $first->modify('+1 month');
         $chips = [];
+        if (!ReportsPage::includesToday(['key' => $period['periodo'], 'start' => $period['start'], 'end' => $period['end']], $today)) {
+            // Fora do mês de hoje: atalho de volta ao mês atual.
+            $chips[] = ['Mês atual', self::resumoUrl(['periodo' => 'mes_atual']), false];
+        }
         foreach (['hoje' => 'Hoje', '7_dias' => '7 dias'] as $key => $label) {
             $chips[] = [$label, self::resumoUrl(['periodo' => $key]), $period['periodo'] === $key];
         }
@@ -81,7 +85,8 @@ final class ReportsSummaryView
             $period['end'],
             // Mês inteiro (aberto pelas setas) não marca Personalizado: o rótulo já diz o mês.
             $period['periodo'] === 'personalizado'
-                && !($period['start'] === $first->format('Y-m-01') && $period['end'] === $first->format('Y-m-t'))
+                && !($period['start'] === $first->format('Y-m-01') && $period['end'] === $first->format('Y-m-t')),
+            $today
         );
 
         return '<section class="nfse-card nfse-relperiod" aria-label="Período do resumo">'

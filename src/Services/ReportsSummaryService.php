@@ -246,14 +246,32 @@ final class ReportsSummaryService
      */
     public function fechamentoCard(string $today): array
     {
-        $presets = ReportsController::recentCompetenciaPresets($today);
-        $atual = array_pop($presets) ?? ['data_inicial' => '', 'data_final' => ''];
-        $start = (string) $atual['data_inicial'];
-        $end = (string) $atual['data_final'];
-        $zip = $this->source->competenciaZip($start, $end);
+        $months = self::fechamentoMonths($today);
+        $zip = $this->source->competenciaZip($months['start'], $months['end']);
         $total = (int) $zip['total'];
         $canceladas = (int) $zip['canceladas'];
 
+        return $months + [
+            'total' => $total,
+            'validas' => $total - $canceladas,
+            'canceladas' => $canceladas,
+            'estrangeiras' => (int) $zip['estrangeiras'],
+            'valor_emitidas' => (float) $zip['valor_emitidas'],
+            'valor_canceladas' => (float) $zip['valor_canceladas'],
+        ];
+    }
+
+    /**
+     * Competência do Fechamento (último mês fechado) e os 2 meses anteriores, só com datas: sem consulta.
+     * As páginas internas usam só isto (o chip mostra o estado, sem os números).
+     *
+     * @return array{month: string, start: string, end: string, outros: array<int, array{month: string, start: string, end: string}>}
+     */
+    public static function fechamentoMonths(string $today): array
+    {
+        $presets = ReportsController::recentCompetenciaPresets($today);
+        $atual = array_pop($presets) ?? ['data_inicial' => '', 'data_final' => ''];
+        $start = (string) $atual['data_inicial'];
         $outros = [];
         foreach (array_reverse($presets) as $preset) {
             $outros[] = [
@@ -263,18 +281,7 @@ final class ReportsSummaryService
             ];
         }
 
-        return [
-            'month' => substr($start, 0, 7),
-            'start' => $start,
-            'end' => $end,
-            'total' => $total,
-            'validas' => $total - $canceladas,
-            'canceladas' => $canceladas,
-            'estrangeiras' => (int) $zip['estrangeiras'],
-            'valor_emitidas' => (float) $zip['valor_emitidas'],
-            'valor_canceladas' => (float) $zip['valor_canceladas'],
-            'outros' => $outros,
-        ];
+        return ['month' => substr($start, 0, 7), 'start' => $start, 'end' => (string) $atual['data_final'], 'outros' => $outros];
     }
 
     /** @return array<string, mixed> */
@@ -420,7 +427,8 @@ final class ReportsSummaryService
     /** @return array{periodo: string, start: string, end: string, month: string} */
     private static function period(string $periodo, string $start, string $end): array
     {
-        return ['periodo' => $periodo, 'start' => $start, 'end' => $end, 'month' => substr($start, 0, 7)];
+        // Abas mensais: o mês da data inicial; nos "7 dias" que atravessam a virada, o mês da data final (o de hoje).
+        return ['periodo' => $periodo, 'start' => $start, 'end' => $end, 'month' => substr($periodo === '7_dias' ? $end : $start, 0, 7)];
     }
 
     private static function fmt(string $date, string $format): string

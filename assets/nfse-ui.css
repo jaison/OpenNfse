@@ -1075,8 +1075,11 @@
 /* Chip do Fechamento: o <summary> fica no canto do submenu; o painel abre logo abaixo, no fluxo. */
 .nfse-fech2 > summary { list-style: none; }
 .nfse-fech2 > summary::-webkit-details-marker { display: none; }
-.nfse-fechchip { position: absolute; top: 6px; right: var(--space-2); display: inline-flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: 2px 3px 2px var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-card); font-size: 13px; line-height: 20px; color: var(--ink); cursor: pointer; white-space: nowrap; }
+.nfse-fechchip { position: absolute; top: 6px; right: var(--space-2); display: inline-flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: 2px 44px 2px var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-card); font-size: 13px; line-height: 20px; color: var(--ink); cursor: pointer; white-space: nowrap; }
 .nfse-fech2[open] > .nfse-fechchip { background: var(--surface-subtle); }
+.nfse-ui a.nfse-fechchip, .nfse-ui a.nfse-fechchip:hover { color: var(--ink); text-decoration: none; }
+.nfse-fechchip::after { content: ""; position: absolute; top: 7px; right: 36px; bottom: 7px; width: 1px; background: var(--border); }
+.nfse-fech2--link .nfse-fechchip__chev { transform: rotate(-90deg); }
 .nfse-fechchip:hover { background: var(--surface-subtle); }
 .nfse-fechchip__dot { width: 8px; height: 8px; border-radius: var(--radius-pill); background: #d99a1e; }
 .nfse-fech2.is-done .nfse-fechchip__dot { background: #1e8a4c; }
@@ -1084,9 +1087,10 @@
 .nfse-fechchip__state { color: var(--muted); }
 .nfse-fechchip__chev { color: var(--muted); transition: transform .15s; }
 .nfse-fech2[open] .nfse-fechchip__chev { transform: rotate(180deg); }
-.nfse-fechchip__sep { width: 1px; height: 18px; background: var(--border); }
-.nfse-ui button.nfse-fechchip__dl { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-pill); background: none; color: var(--ink-2); cursor: pointer; }
+/* O atalho de download fica fora do chip (irmão do <details>/<a>) e o CSS o põe no canto direito dele. */
+.nfse-ui button.nfse-fechchip__dl { position: absolute; top: 9px; right: calc(var(--space-2) + 4px); z-index: 1; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-pill); background: none; color: var(--ink-2); cursor: pointer; }
 .nfse-ui button.nfse-fechchip__dl:hover { background: var(--badge-emitida-bg); color: var(--accent); }
+.nfse-ui button.nfse-fechchip__dl:disabled { color: var(--zero); background: none; cursor: not-allowed; }
 .nfse-ui .nfse-fechpanel { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-4); padding: 18px var(--space-5); }
 .nfse-fechpanel__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .nfse-fechpanel__text { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -1149,6 +1153,8 @@
 .nfse-relkpi + .nfse-relkpi { padding-left: var(--space-4); border-left: 1px solid var(--divider); }
 .nfse-relkpi__label { font-weight: 400; color: var(--muted); }
 .nfse-relkpi__value--ok, .nfse-relkpi__value--canceled { color: var(--ink); }
+.nfse-relguide { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.nfse-ui a.nfse-relguide__link { align-self: flex-start; padding-left: 14px; font-size: 12px; line-height: 16px; color: var(--accent); }
 .nfse-ui .nfse-relnote { display: flex; flex-direction: column; gap: 6px; padding: 14px var(--space-5); }
 .nfse-relnote__title { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--ink); }
 .nfse-relnote__body { font-size: 12px; line-height: 18px; color: var(--ink-2); }
@@ -1158,11 +1164,13 @@
 }
 @container nfse-page (max-width: 899px) {
   .nfse-relbar--fech .nfse-relnav { padding-right: var(--space-2); }
-  .nfse-fechchip { position: static; align-self: flex-end; margin-top: var(--space-2); }
+  .nfse-fechwrap { position: relative; margin-top: var(--space-2); }
+  .nfse-fechchip { position: relative; top: auto; right: auto; display: flex; width: max-content; margin-left: auto; }
+  .nfse-ui button.nfse-fechchip__dl { top: 3px; right: 4px; }
   .nfse-relpage__period { flex-basis: 100%; }
 }
 @container nfse-page (max-width: 699px) {
-  .nfse-fechchip { align-self: stretch; justify-content: space-between; }
+  .nfse-fechchip { width: auto; margin-left: 0; }
   .nfse-relkpi + .nfse-relkpi { padding-left: 0; border-left: 0; }
   .nfse-fechpanel__kpis { grid-template-columns: minmax(0, 1fr); }
   .nfse-fechpanel__kpi { padding-left: 0; border-left: 0; }

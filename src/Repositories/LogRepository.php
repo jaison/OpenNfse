@@ -8,6 +8,12 @@ use WHMCS\Database\Capsule;
 
 final class LogRepository
 {
+    /**
+     * Tipos que ficam na tabela de logs mas não são requisição à API: fora da contagem, da lista, dos tipos e
+     * do card de Logs da API (o download do ZIP do Fechamento, FechamentoZipRepository::TIPO).
+     */
+    public const NOT_API_TYPES = ['RELATORIOS_ZIP_BAIXADO'];
+
     public function insert(?int $notaId, string $tipo, ?string $request, ?string $response, ?string $correlationId = null): void
     {
         Capsule::table('mod_opennfse_logs')->insert([
@@ -84,6 +90,7 @@ final class LogRepository
         $total = (int) Capsule::table('mod_opennfse_logs')
             ->where('id', '>', $beforeId)
             ->where('id', '<=', $lastId)
+            ->whereNotIn('tipo', self::NOT_API_TYPES)
             ->count();
 
         $rows = Capsule::table('mod_opennfse_logs as l')
@@ -91,6 +98,7 @@ final class LogRepository
             ->select(['l.id', 'l.tipo', 'l.created_at', 'n.invoiceid as invoiceid'])
             ->where('l.id', '>', $beforeId)
             ->where('l.id', '<=', $lastId)
+            ->whereNotIn('l.tipo', self::NOT_API_TYPES)
             ->orderBy('l.id', 'desc')
             ->limit(max(1, min(10, $limit)))
             ->get();
@@ -212,7 +220,8 @@ final class LogRepository
     public function countByType(?array $idRange = null, int $limit = 200): array
     {
         $q = Capsule::table('mod_opennfse_logs')
-            ->select(['tipo', Capsule::raw('COUNT(*) as total')]);
+            ->select(['tipo', Capsule::raw('COUNT(*) as total')])
+            ->whereNotIn('tipo', self::NOT_API_TYPES);
         if ($idRange !== null) {
             if ($idRange[1] <= 0 || $idRange[0] >= $idRange[1]) {
                 return [];
@@ -240,7 +249,8 @@ final class LogRepository
     {
         $q = Capsule::table('mod_opennfse_logs as l')
             ->leftJoin('mod_opennfse_notas as n', 'n.id', '=', 'l.nota_id')
-            ->select(['l.id', 'l.tipo', 'l.created_at', 'n.invoiceid as invoiceid']);
+            ->select(['l.id', 'l.tipo', 'l.created_at', 'n.invoiceid as invoiceid'])
+            ->whereNotIn('l.tipo', self::NOT_API_TYPES);
         if ($maxId !== null) {
             $q->where('l.id', '<=', $maxId);
         }
@@ -262,7 +272,7 @@ final class LogRepository
     public function distinctTypes(int $limit = 200): array
     {
         $out = [];
-        foreach (Capsule::table('mod_opennfse_logs')->select('tipo')->distinct()->orderBy('tipo', 'asc')->limit($limit)->get() as $r) {
+        foreach (Capsule::table('mod_opennfse_logs')->select('tipo')->whereNotIn('tipo', self::NOT_API_TYPES)->distinct()->orderBy('tipo', 'asc')->limit($limit)->get() as $r) {
             $tipo = trim((string) ($r->tipo ?? ''));
             if ($tipo !== '') {
                 $out[] = $tipo;

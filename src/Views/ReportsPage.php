@@ -225,7 +225,10 @@ final class ReportsPage
         }
         $keep = self::cleanKeep($keep);
         $currentMonth = substr($today, 0, 7);
-        $base = $period['key'] === 'todas' || (string) $period['start'] === '' ? $currentMonth : substr((string) $period['start'], 0, 7);
+        // Mês das setas: o da data inicial; nos "7 dias" que atravessam a virada, o da data final (o de hoje).
+        $base = $period['key'] === 'todas' || (string) $period['start'] === ''
+            ? $currentMonth
+            : substr((string) ($period['key'] === '7_dias' ? $period['end'] : $period['start']), 0, 7);
         $first = new \DateTimeImmutable($base . '-01');
         $monthLink = static function (\DateTimeImmutable $m) use ($tab, $keep, $currentMonth): string {
             $params = $m->format('Y-m') === $currentMonth
@@ -237,6 +240,10 @@ final class ReportsPage
         $next = $first->modify('+1 month');
 
         $chips = [];
+        if (!self::includesToday($period, $today)) {
+            // Fora do mês de hoje: atalho de volta ao mês atual.
+            $chips[] = ['Mês atual', self::url($tab, [], ['periodo' => 'mes_atual'] + $keep), false];
+        }
         foreach (['hoje' => 'Hoje', '7_dias' => '7 dias'] as $key => $label) {
             $chips[] = [$label, self::url($tab, [], ['periodo' => $key] + $keep), $period['key'] === $key];
         }
@@ -249,7 +256,8 @@ final class ReportsPage
                 ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => $tab, 'periodo' => 'personalizado'] + $keep,
                 (string) $period['start'],
                 (string) $period['end'],
-                $period['key'] === 'personalizado'
+                $period['key'] === 'personalizado',
+                $today
             );
         }
 
@@ -262,6 +270,22 @@ final class ReportsPage
             $chips,
             $custom
         ) . '</div>';
+    }
+
+    /**
+     * O período exibido inclui hoje? "Todas as datas" inclui.
+     *
+     * @param array{key: string, start: string, end: string} $period
+     */
+    public static function includesToday(array $period, string $today): bool
+    {
+        $start = (string) $period['start'];
+        $end = (string) $period['end'];
+        if ($period['key'] === 'todas' || ($start === '' && $end === '')) {
+            return true;
+        }
+
+        return ($start === '' || $start <= $today) && ($end === '' || $end >= $today);
     }
 
     /**
@@ -329,14 +353,16 @@ final class ReportsPage
      *
      * @param array<string, mixed> $hidden
      */
-    public static function customForm(array $hidden, string $start, string $end, bool $current): string
+    public static function customForm(array $hidden, string $start, string $end, bool $current, string $max = ''): string
     {
+        // Data final até hoje ($max), como na Dashboard: período no futuro não tem dado.
+        $maxAttr = DashboardPeriod::isDate($max) ? ' max="' . Ui::h($max) . '"' : '';
         $html = '<details class="nfse-custom">';
         $html .= '<summary class="nfse-chip"' . ($current ? ' aria-current="true"' : '') . '>Personalizado</summary>';
         $html .= '<form class="nfse-custom__panel" method="get" action="addonmodules.php">';
         $html .= Ui::hidden($hidden);
-        $html .= '<label class="nfse-field">Data inicial<input class="nfse-input" type="date" name="data_inicial" value="' . Ui::h($start) . '" required></label>';
-        $html .= '<label class="nfse-field">Data final<input class="nfse-input" type="date" name="data_final" value="' . Ui::h($end) . '" required></label>';
+        $html .= '<label class="nfse-field">Data inicial<input class="nfse-input" type="date" name="data_inicial" value="' . Ui::h($start) . '"' . $maxAttr . ' required></label>';
+        $html .= '<label class="nfse-field">Data final<input class="nfse-input" type="date" name="data_final" value="' . Ui::h($end) . '"' . $maxAttr . ' required></label>';
         $html .= '<button class="nfse-btn nfse-btn--primary" type="submit">Aplicar</button>';
 
         return $html . '</form></details>';

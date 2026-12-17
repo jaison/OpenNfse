@@ -9,13 +9,14 @@ use OpenNfse\Views\Dashboard\DashboardPeriod;
 
 /**
  * Fechamento de Relatórios: chip no submenu ("Fechamento nov/26 · baixado|pendente", com o atalho de
- * download) e o painel logo abaixo, com os números da competência (ReportsSummaryService::fechamentoCard)
- * e o mesmo POST relatoriosExportZip por competência da aba Emitidas.
+ * download) e, no Resumo, o painel logo abaixo, com os números da competência
+ * (ReportsSummaryService::fechamentoCard) e o mesmo POST relatoriosExportZip por competência da aba Emitidas.
  *
- * O chip é o <summary> de um <details>: sem JS, abre e fecha pelo navegador, com o estado inicial vindo
- * do servidor (pendente abre no Resumo; nas outras páginas e depois do download fica fechado). O JS
- * inline só lembra a escolha (localStorage por admin e competência), mostra o "Recolher" e, no clique de
- * baixar, recolhe o painel e marca o chip como baixado. Não acessa o banco.
+ * No Resumo o chip é o <summary> de um <details>: sem JS, abre e fecha pelo navegador, com o estado
+ * inicial vindo do servidor (aberto com o ZIP pendente ou com fechamento=1). Nas páginas internas o chip
+ * é um link para o Resumo com o painel aberto. O JS inline só lembra a escolha (localStorage por admin e
+ * competência), mostra o "Recolher" e, no clique de baixar, recolhe o painel e marca o chip como baixado.
+ * Não acessa o banco.
  */
 final class ReportsFechamento
 {
@@ -28,60 +29,87 @@ final class ReportsFechamento
         'up' => '<path d="M6 15l6-6 6 6"></path>',
     ];
 
-    /** Estado inicial do painel: aberto só com o ZIP pendente e no Resumo. */
-    public static function openByDefault(bool $downloaded, bool $isResumo): bool
+    /** Estado inicial do painel no Resumo: aberto com o ZIP pendente (ou quando o chip de outra página pediu). */
+    public static function openByDefault(bool $downloaded, bool $isResumo, bool $forceOpen = false): bool
     {
-        return !$downloaded && $isResumo;
+        return $isResumo && (!$downloaded || $forceOpen);
     }
 
+    /** Link do chip nas páginas internas: o Resumo com o painel aberto. */
+    public const RESUMO_URL = 'addonmodules.php?module=OpenNfse&action=relatorios&tab=resumo&fechamento=1';
+
     /**
-     * Chip (summary) e painel, num <details>. O formulário escondido do atalho de download vem antes.
+     * Chip do Fechamento e, no Resumo, o painel. O formulário escondido do atalho de download vem antes;
+     * o botão do atalho fica fora do chip (não pode ir dentro de <summary> nem de <a>) e o CSS o põe no
+     * canto direito do chip.
      *
-     * @param array<string, mixed> $card ReportsSummaryService::fechamentoCard()
-     * @param array{at: string, admin_id: int, admin: string, documentos: int}|null $download FechamentoZipRepository::latest()
+     * No Resumo ($card de fechamentoCard(), com os números) o chip é o <summary> de um <details> com o
+     * painel. Nas páginas internas ($card de fechamentoMonths(), só datas) o chip só diz o estado e leva
+     * ao Resumo com o painel aberto: nenhuma agregação fora do Resumo.
+     *
+     * @param array<string, mixed> $card ReportsSummaryService::fechamentoCard() ou fechamentoMonths()
+     * @param array{at: string, admin_id: int, admin: string}|null $download FechamentoZipRepository::latest()
      */
-    public static function render(array $card, ?array $download, string $token, int $adminId, bool $isResumo): string
+    public static function render(array $card, ?array $download, string $token, int $adminId, bool $isResumo, bool $forceOpen = false): string
     {
         $month = (string) $card['month'];
         $downloaded = $download !== null;
-        $open = self::openByDefault($downloaded, $isResumo);
-        $total = (int) $card['total'];
-        $canceladas = (int) $card['canceladas'];
-        $estrangeiras = (int) ($card['estrangeiras'] ?? 0);
+        $withNumbers = $isResumo && array_key_exists('total', $card);
+        $total = (int) ($card['total'] ?? 0);
+        $empty = $withNumbers && $total === 0;
         $params = ReportsController::competenciaZipParams((string) $card['start'], (string) $card['end']);
-        $monthName = self::monthName($month);
-        $resume = self::int($total) . ($total === 1 ? ' nota' : ' notas') . ' · ' . self::money((float) $card['valor_emitidas']);
+        $label = self::competenciaLabel($month);
+        $state = ($downloaded ? 'is-done' : 'is-pending');
 
-        // Atalho do chip: o mesmo POST do botão do painel, num formulário fora do <summary>.
+        // Atalho do chip: o mesmo POST do botão do painel, num formulário fora do chip.
         $html = '<form id="nfse-fech-dl" class="nfse-fechchip__form" method="post" action="addonmodules.php" data-fech-download hidden>'
             . Ui::hidden(['module' => 'OpenNfse', 'action' => 'relatoriosExportZip'])
             . ($token !== '' ? Ui::hidden(['token' => $token]) : '')
             . Ui::hidden($params)
             . '</form>';
 
-        $html .= '<details id="nfse-fech" class="nfse-fech2 ' . ($downloaded ? 'is-done' : 'is-pending') . '"'
-            . ' data-key="' . Ui::h('opennfse.fechamento.' . $adminId . '.' . $month) . '"' . ($open ? ' open' : '') . '>';
-        $tip = ($downloaded ? self::downloadedText($download, false) : 'ZIP de ' . self::competenciaLabel($month) . ' ainda não baixado') . ' · ' . $resume;
-        $html .= '<summary class="nfse-fechchip" title="' . Ui::h($tip) . '">'
-            . '<span class="nfse-fechchip__dot" aria-hidden="true"></span>'
+        $tip = $downloaded ? self::downloadedText($download, false) : 'ZIP de ' . $label . ' ainda não baixado';
+        if ($withNumbers) {
+            $tip .= ' · ' . ($empty ? 'sem notas no mês' : self::int($total) . ($total === 1 ? ' nota' : ' notas') . ' · ' . self::money((float) $card['valor_emitidas']));
+        }
+        $chipInner = '<span class="nfse-fechchip__dot" aria-hidden="true"></span>'
             . '<span class="nfse-fechchip__label">Fechamento ' . Ui::h(self::shortMonth($month)) . '</span>'
             . '<span class="nfse-fechchip__state" data-fech-state>' . ($downloaded ? 'baixado' : 'pendente') . '</span>'
-            . self::icon('chevron', 'nfse-fechchip__chev')
-            . '<span class="nfse-fechchip__sep" aria-hidden="true"></span>'
-            . '<button type="submit" form="nfse-fech-dl" class="nfse-fechchip__dl" aria-label="' . Ui::h('Baixar ZIP de ' . self::competenciaLabel($month)) . '" title="' . Ui::h('Baixar ZIP de ' . self::competenciaLabel($month)) . '">'
-            . self::icon('download') . '</button>'
-            . '</summary>';
+            . self::icon('chevron', 'nfse-fechchip__chev');
+        $dl = '<button type="submit" form="nfse-fech-dl" class="nfse-fechchip__dl"' . ($empty ? ' disabled' : '')
+            . ' aria-label="' . Ui::h('Baixar ZIP de ' . $label) . '" title="' . Ui::h($empty ? 'Sem notas em ' . $label : 'Baixar ZIP de ' . $label) . '">'
+            . self::icon('download') . '</button>';
+
+        if (!$withNumbers) {
+            return $html . '<div id="nfse-fech" class="nfse-fechwrap nfse-fech2 nfse-fech2--link ' . $state . '">'
+                . '<a class="nfse-fechchip" href="' . Ui::h(self::RESUMO_URL) . '" title="' . Ui::h($tip . ' · ver no Resumo') . '">' . $chipInner . '</a>'
+                . $dl . '</div>' . self::script();
+        }
+
+        $open = self::openByDefault($downloaded, true, $forceOpen);
+        $canceladas = (int) $card['canceladas'];
+        $estrangeiras = (int) ($card['estrangeiras'] ?? 0);
+        $monthName = self::monthName($month);
+
+        $html .= '<div class="nfse-fechwrap"><details id="nfse-fech" class="nfse-fech2 ' . $state . '"'
+            . ' data-key="' . Ui::h('opennfse.fechamento.' . $adminId . '.' . $month) . '"' . ($forceOpen ? ' data-force-open' : '') . ($open ? ' open' : '') . '>';
+        $html .= '<summary class="nfse-fechchip" title="' . Ui::h($tip) . '">' . $chipInner . '</summary>';
 
         $html .= '<section class="nfse-card nfse-fechpanel" aria-labelledby="nfse-fech-title">';
         $html .= '<div class="nfse-fechpanel__head"><div class="nfse-fechpanel__text">';
-        $html .= '<h3 class="nfse-fechpanel__title" id="nfse-fech-title">Fechamento de ' . Ui::h(mb_strtolower(self::competenciaLabel($month), 'UTF-8'))
+        $html .= '<h3 class="nfse-fechpanel__title" id="nfse-fech-title">Fechamento de ' . Ui::h(mb_strtolower($label, 'UTF-8'))
             . ' <span class="nfse-fechpanel__info" title="' . Ui::h(self::RULE) . '">' . self::icon('info') . '<span class="nfse-sr-only">' . Ui::h(self::RULE) . '</span></span></h3>';
         $html .= '<div class="nfse-fechpanel__sub">' . ($downloaded
             ? Ui::h(self::downloadedText($download, true))
-            : '<span class="nfse-dot nfse-dot--warn" aria-hidden="true"></span>ZIP ainda não baixado') . '</div>';
+            : ($empty ? 'Sem notas neste mês' : '<span class="nfse-dot nfse-dot--warn" aria-hidden="true"></span>ZIP ainda não baixado')) . '</div>';
         $html .= '</div><div class="nfse-fechpanel__actions">';
-        $html .= self::zipForm($params, 'Baixar ZIP de ' . $monthName, $token, $downloaded ? 'nfse-btn' : 'nfse-btn nfse-btn--primary', true, 'XMLs ' . ($total === 1 ? 'da nota' : 'das ' . self::int($total) . ' notas')
-            . ' e ' . ($canceladas === 1 ? 'do cancelamento' : 'dos ' . self::int($canceladas) . ' cancelamentos') . ', em pastas: ' . ReportsController::competenciaZipFilename((string) $card['start']));
+        if ($empty) {
+            // Sem nota no mês não há XML para baixar (o export recusa um ZIP vazio).
+            $html .= '<button type="button" class="nfse-btn" disabled title="' . Ui::h('Nenhuma nota emitida em ' . $monthName . '.') . '">' . self::icon('download') . 'Sem notas neste mês</button>';
+        } else {
+            $html .= self::zipForm($params, 'Baixar ZIP de ' . $monthName, $token, $downloaded ? 'nfse-btn' : 'nfse-btn nfse-btn--primary', true, 'XMLs ' . ($total === 1 ? 'da nota' : 'das ' . self::int($total) . ' notas')
+                . ' e ' . ($canceladas === 1 ? 'do cancelamento' : 'dos ' . self::int($canceladas) . ' cancelamentos') . ', em pastas: ' . ReportsController::competenciaZipFilename((string) $card['start']));
+        }
         $html .= '<button type="button" class="nfse-btn nfse-btn--ghost nfse-fechpanel__close" data-fech-close hidden>' . self::icon('up') . 'Recolher</button>';
         $html .= '</div></div>';
 
@@ -91,8 +119,8 @@ final class ReportsFechamento
         $html .= self::kpi('Canceladas', self::int($canceladas));
         $html .= self::kpi('Valor cancelado', self::money((float) $card['valor_canceladas']));
         $html .= '</div>';
-        if ($total === 0) {
-            $html .= '<div class="nfse-fechpanel__empty">Nenhuma nota emitida em ' . Ui::h($monthName) . '. O ZIP sai sem XMLs.</div>';
+        if ($empty) {
+            $html .= '<div class="nfse-fechpanel__empty">Nenhuma nota emitida em ' . Ui::h($monthName) . ': não há XML para baixar.</div>';
         }
 
         $outros = (array) ($card['outros'] ?? []);
@@ -109,7 +137,7 @@ final class ReportsFechamento
             }
             $html .= '</div>';
         }
-        $html .= '</section></details>';
+        $html .= '</section></details>' . $dl . '</div>';
 
         return $html . self::script();
     }
@@ -173,14 +201,15 @@ final class ReportsFechamento
     private static function script(): string
     {
         // Guarda só a escolha que difere do padrão do servidor (o <details> dispara "toggle" ao carregar
-        // aberto, e isso não é escolha). Ao baixar, esquece a escolha: o painel volta ao padrão (fechado).
+        // aberto, e isso não é escolha); vindo do chip de outra página (data-force-open), vale o servidor.
+        // Ao baixar, esquece a escolha, recolhe o painel e marca o chip como baixado.
         return '<script>(function(){var d=document.getElementById("nfse-fech");if(!d){return;}'
-            . 'var k=d.getAttribute("data-key"),def=d.open,ls=null;try{ls=window.localStorage;}catch(e){}'
-            . 'var s=ls?ls.getItem(k):null;if(s==="1"){d.open=true;}else if(s==="0"){d.open=false;}'
-            . 'd.addEventListener("toggle",function(){if(!ls){return;}try{if(d.open===def){ls.removeItem(k);}else{ls.setItem(k,d.open?"1":"0");}}catch(e){}});'
-            . 'var c=d.querySelector("[data-fech-close]");if(c){c.hidden=false;c.addEventListener("click",function(){d.open=false;});}'
+            . 'var isD=d.tagName==="DETAILS",k=d.getAttribute("data-key"),def=d.open,ls=null;try{ls=window.localStorage;}catch(e){}'
+            . 'if(isD&&ls&&k&&!d.hasAttribute("data-force-open")){var s=ls.getItem(k);if(s==="1"){d.open=true;}else if(s==="0"){d.open=false;}}'
+            . 'if(isD){d.addEventListener("toggle",function(){if(!ls||!k){return;}try{if(d.open===def){ls.removeItem(k);}else{ls.setItem(k,d.open?"1":"0");}}catch(e){}});'
+            . 'var c=d.querySelector("[data-fech-close]");if(c){c.hidden=false;c.addEventListener("click",function(){d.open=false;});}}'
             . 'var f=document.querySelectorAll("[data-fech-download]");for(var i=0;i<f.length;i++){f[i].addEventListener("submit",function(){'
-            . 'def=false;d.open=false;try{if(ls){ls.removeItem(k);}}catch(e){}d.className=d.className.replace("is-pending","is-done");'
+            . 'def=false;if(isD){d.open=false;}try{if(ls&&k){ls.removeItem(k);}}catch(e){}d.className=d.className.replace("is-pending","is-done");'
             . 'var t=d.querySelector("[data-fech-state]");if(t){t.textContent="baixado";}});}'
             . '})();</script>';
     }

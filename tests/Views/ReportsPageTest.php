@@ -186,13 +186,31 @@ final class ReportsPageTest extends TestCase
         $this->assertStringNotContainsString(' open', $fold);
     }
 
-    public function testPersonalizadoAceitaDataFinalDepoisDeHoje(): void
+    public function testPersonalizadoTemMaxHoje(): void
     {
-        // Fim do mês (31/12) depois de hoje (16/12): sem max no campo, o formulário envia.
-        $period = ['key' => 'personalizado', 'start' => '2026-12-01', 'end' => '2026-12-31'];
+        // Como na Dashboard: as datas do Personalizado vão até hoje.
+        $period = ['key' => 'personalizado', 'start' => '2026-12-01', 'end' => '2026-12-10'];
         $html = ReportsPage::rangePicker('emitidas', $period, ['mes_atual', 'personalizado'], [], '2026-12-16');
 
-        $this->assertStringContainsString('name="data_final" value="2026-12-31" required>', $html);
-        $this->assertStringNotContainsString(' max=', $html);
+        $this->assertStringContainsString('name="data_inicial" value="2026-12-01" max="2026-12-16" required>', $html);
+        $this->assertStringContainsString('name="data_final" value="2026-12-10" max="2026-12-16" required>', $html);
+    }
+
+    public function testMesAtualApareceQuandoOPeriodoNaoIncluiHoje(): void
+    {
+        $chip = '>Mês atual</a>';
+        $outubro = ReportsPage::rangePicker('emitidas', ['key' => 'personalizado', 'start' => '2026-10-01', 'end' => '2026-10-31'], ['personalizado'], [], '2026-12-16');
+        $this->assertStringContainsString('<a class="nfse-chip" href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=emitidas&amp;periodo=mes_atual">Mês atual</a>', $outubro);
+        foreach ([['mes_atual', '2026-12-01', '2026-12-16'], ['hoje', '2026-12-16', '2026-12-16'], ['7_dias', '2026-12-10', '2026-12-16'], ['todas', '', '']] as [$key, $start, $end]) {
+            $html = ReportsPage::rangePicker('emitidas', ['key' => $key, 'start' => $start, 'end' => $end], ['todas', 'personalizado'], [], '2026-12-16');
+            $this->assertStringNotContainsString($chip, $html, $key);
+        }
+    }
+
+    public function testSeteDiasNaViradaDoMesUsaOMesDaDataFinal(): void
+    {
+        // 7 dias em 03/01/2027: 28/12/2026 a 03/01/2027. A seta "mês anterior" vai para dezembro, não novembro.
+        $html = ReportsPage::rangePicker('emitidas', ['key' => '7_dias', 'start' => '2026-12-28', 'end' => '2027-01-03'], ['personalizado'], [], '2027-01-03');
+        $this->assertStringContainsString('href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=emitidas&amp;data_inicial=2026-12-01&amp;data_final=2026-12-31" aria-label="Mês anterior"', $html);
     }
 }

@@ -40,6 +40,7 @@ use WHMCS\Database\Capsule;
 use OpenNfse\Controllers\Support\AdminHelpersTrait;
 use OpenNfse\Views\ReportView;
 use OpenNfse\Views\ReportsNav;
+use OpenNfse\Views\Dashboard\DashboardPeriod;
 use OpenNfse\Views\ReportsFechamento;
 use OpenNfse\Views\ReportsPage;
 use OpenNfse\Views\ReportsSummaryView;
@@ -236,7 +237,7 @@ final class ReportsController
         }
 
         echo '<div class="nfse-ui nfse-page">';
-        echo ReportsNav::render($active, $_GET, $this->subnavPills(), $this->fechamentoHtml(null, false, date('Y-m-d'), (new TokenService())->token()));
+        echo ReportsNav::render($active, $_GET, $this->subnavPills(), self::fechamentoHtml(ReportsSummaryService::fechamentoMonths(date('Y-m-d')), false, (new TokenService())->token()));
         echo '<div class="nfse-rel-content">';
 
         $method = self::TAB_METHODS[$active];
@@ -297,7 +298,8 @@ final class ReportsController
         }
 
         $token ??= (new TokenService())->token();
-        $nav = ReportsNav::render(self::RESUMO_TAB, $_GET, self::resumoPills($data), $this->fechamentoHtml($data['fechamento'] ?? null, true, $today, $token));
+        // fechamento=1: veio do chip de uma página interna; o painel abre.
+        $nav = ReportsNav::render(self::RESUMO_TAB, $_GET, self::resumoPills($data), self::fechamentoHtml($data['fechamento'], true, $token, (string) ($_GET['fechamento'] ?? '') === '1'));
         echo ReportsSummaryView::render($data, $token, $today, $nav);
     }
 
@@ -338,26 +340,22 @@ final class ReportsController
     }
 
     /**
-     * Chip e painel do Fechamento para o submenu: números da competência (os do Resumo, quando já lidos)
-     * e o último download registrado (FechamentoZipRepository, busca indexada por correlation_id).
-     * Sem os números, o submenu sai sem o chip.
+     * Chip (e, no Resumo, o painel) do Fechamento para o submenu, com o último download registrado
+     * (FechamentoZipRepository, busca indexada por correlation_id). No Resumo, $card traz os números já
+     * lidos pelo build(); nas páginas internas, só as datas (ReportsSummaryService::fechamentoMonths), sem
+     * a agregação competenciaZipSummary.
      *
-     * @param array<string, mixed>|null $card ReportsSummaryService::fechamentoCard()
+     * @param array<string, mixed> $card ReportsSummaryService::fechamentoCard() ou fechamentoMonths()
      */
-    private function fechamentoHtml(?array $card, bool $isResumo, string $today, string $token): string
+    private static function fechamentoHtml(array $card, bool $isResumo, string $token, bool $forceOpen = false): string
     {
-        try {
-            $card ??= (new ReportsSummaryService(new ReportsSummaryRepository(fn (): array => array_keys($this->getAuditoriaActiveGatewayMap()))))->fechamentoCard($today);
-        } catch (\Throwable $e) {
-            return '';
-        }
         try {
             $download = (new FechamentoZipRepository())->latest((string) ($card['month'] ?? ''));
         } catch (\Throwable $e) {
             $download = null;
         }
 
-        return ReportsFechamento::render($card, $download, $token, (int) ($_SESSION['adminid'] ?? 0), $isResumo);
+        return ReportsFechamento::render($card, $download, $token, (int) ($_SESSION['adminid'] ?? 0), $isResumo, $forceOpen);
     }
 
     /**
@@ -928,13 +926,12 @@ final class ReportsController
     /** Aviso comum das duas abas de Fatura × NFS-e. */
     public static function faturaNfseCallout(): string
     {
-        // Orientação, não problema: bloco recolhido neutro, sem cor.
-        return ReportsPage::fold(
+        // Orientação, não problema: bloco recolhido neutro, sem cor. O link dos alertas fica sempre visível.
+        return '<div class="nfse-relguide">' . ReportsPage::fold(
             'O que fazer com cada divergência',
             'Paga sem NFS-e: emita na fatura. Não paga: cancele à mão, se cabível.',
-            '<p class="nfse-rel-note">Paga sem NFS-e: revise e emita manualmente na fatura, se for o caso. NFS-e de fatura não paga: quando cabível, cancele a nota à mão. '
-            . '<a href="addonmodules.php?module=OpenNfse&amp;action=alertas">Ver alertas de NFS-e</a></p>'
-        );
+            '<p class="nfse-rel-note">Paga sem NFS-e: revise e emita manualmente na fatura, se for o caso. NFS-e de fatura não paga: quando cabível, cancele a nota à mão.</p>'
+        ) . '<a class="nfse-relguide__link" href="addonmodules.php?module=OpenNfse&amp;action=alertas">Ver alertas de NFS-e</a></div>';
     }
 
 
@@ -2234,8 +2231,10 @@ final class ReportsController
      */
     private static function logsQuery(string $invoiceFilter, string $tipoFilter, string $grupo, string $dataInicial, string $dataFinal, string $qFilter)
     {
+        // O download do ZIP do Fechamento fica na tabela, mas não é requisição à API.
         $q = Capsule::table('mod_opennfse_logs as l')
-            ->leftJoin('mod_opennfse_notas as n', 'n.id', '=', 'l.nota_id');
+            ->leftJoin('mod_opennfse_notas as n', 'n.id', '=', 'l.nota_id')
+            ->whereNotIn('l.tipo', LogRepository::NOT_API_TYPES);
 
         if ($invoiceFilter !== '' && ctype_digit($invoiceFilter)) {
             $invoiceId = (int) $invoiceFilter;
@@ -2538,7 +2537,7 @@ final class ReportsController
         }
 
         if ($useCompetenciaLayout) {
-            self::recordCompetenciaZipDownload($dataInicial, count($documents));
+            self::recordCompetenciaZipDownload($filters, $added, count($documents));
         }
 
         $filename = $useCompetenciaLayout
@@ -2553,16 +2552,29 @@ final class ReportsController
     }
 
     /**
-     * Registra o download do ZIP por competência que deu certo (Fechamento): competência pela data
-     * inicial, admin da sessão e quantidade de documentos. Uma falha no registro não impede o download.
+     * Registra o download do ZIP por competência que deu certo (Fechamento), só quando é o fechamento
+     * completo: os parâmetros exatos de competenciaZipParams() de um mês inteiro, sem filtro de fatura ou
+     * cliente. Grava a competência, o admin da sessão, os XMLs que entraram no ZIP e os documentos.
+     * Uma falha no registro não impede o download.
+     *
+     * @param array<string, string> $filters invoiceid, data_inicial, data_final, status e cliente do pedido
      */
-    public static function recordCompetenciaZipDownload(string $dataInicial, int $documents, ?FechamentoZipRepository $repo = null): void
+    public static function recordCompetenciaZipDownload(array $filters, int $xmls, int $documents, ?FechamentoZipRepository $repo = null): void
     {
-        if (preg_match('/^(\d{4}-\d{2})-\d{2}$/', trim($dataInicial), $m) !== 1) {
+        $start = (string) ($filters['data_inicial'] ?? '');
+        if (preg_match('/^(\d{4}-\d{2})-01$/', $start, $m) !== 1 || !DashboardPeriod::isFullMonth($start, (string) ($filters['data_final'] ?? ''))) {
+            return;
+        }
+        $expected = array_intersect_key(self::competenciaZipParams($start, (string) $filters['data_final']), array_flip(['invoiceid', 'data_inicial', 'data_final', 'status', 'cliente']));
+        $given = [];
+        foreach (array_keys($expected) as $key) {
+            $given[$key] = (string) ($filters[$key] ?? '');
+        }
+        if ($given !== $expected) {
             return;
         }
         try {
-            ($repo ?? new FechamentoZipRepository())->record($m[1], (int) ($_SESSION['adminid'] ?? 0), $documents);
+            ($repo ?? new FechamentoZipRepository())->record($m[1], (int) ($_SESSION['adminid'] ?? 0), $xmls, $documents);
         } catch (\Throwable $e) {
             // O ZIP sai mesmo sem o registro.
         }

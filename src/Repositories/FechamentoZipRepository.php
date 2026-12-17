@@ -17,6 +17,7 @@ use WHMCS\Database\Capsule;
  */
 final class FechamentoZipRepository
 {
+    /** Fora de Logs da API (LogRepository::NOT_API_TYPES). */
     public const TIPO = 'RELATORIOS_ZIP_BAIXADO';
 
     public function __construct(private ?LogRepository $logs = null)
@@ -28,8 +29,8 @@ final class FechamentoZipRepository
         return 'fechamento-zip:' . $month;
     }
 
-    /** Grava um download de ZIP da competência (YYYY-MM) feito pelo admin. */
-    public function record(string $month, int $adminId, int $documents): void
+    /** Grava um download de ZIP da competência (YYYY-MM) feito pelo admin: XMLs no ZIP e documentos. */
+    public function record(string $month, int $adminId, int $xmls, int $documents): void
     {
         if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month) !== 1) {
             return;
@@ -40,6 +41,7 @@ final class FechamentoZipRepository
             json_encode([
                 'competencia' => $month,
                 'admin_id' => $adminId > 0 ? $adminId : null,
+                'xmls' => $xmls,
                 'documentos' => $documents,
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: null,
             null,
@@ -50,7 +52,7 @@ final class FechamentoZipRepository
     /**
      * Último download da competência: data, admin e nome do admin (tbladmins), ou null.
      *
-     * @return array{at: string, admin_id: int, admin: string, documentos: int}|null
+     * @return array{at: string, admin_id: int, admin: string, xmls: int, documentos: int}|null
      */
     public function latest(string $month): ?array
     {
@@ -75,6 +77,7 @@ final class FechamentoZipRepository
             'at' => (string) ($row['created_at'] ?? ''),
             'admin_id' => $adminId,
             'admin' => $adminId > 0 ? $this->adminName($adminId) : '',
+            'xmls' => (int) ($payload['xmls'] ?? 0),
             'documentos' => (int) ($payload['documentos'] ?? 0),
         ];
     }

@@ -13,6 +13,9 @@ final class Capsule
     /** @var array<string, array<int, object>> */
     public static array $rows = [];
 
+    /** @var array<string, array<int, array{0: string, 1: array<int, mixed>}>> chamadas a whereNotIn, por tabela */
+    public static array $whereNotIns = [];
+
     public static function table(string $name): CapsuleQueryStub
     {
         return new CapsuleQueryStub($name);
@@ -83,6 +86,7 @@ final class Capsule
         self::$updateResult = 0;
         self::$whereClosures = [];
         self::$wheres = [];
+        self::$whereNotIns = [];
         self::$rows = [];
         self::$statements = [];
         self::$columns = [];
@@ -93,6 +97,7 @@ final class Capsule
         CapsuleQueryStub::$whereRaws = [];
         CapsuleConnectionStub::$pdo = null;
         CapsuleConnectionStub::$selectRows = [];
+        CapsuleConnectionStub::$selects = [];
         if (class_exists(\OpenNfse\Repositories\LedgerCreditRepository::class)) {
             \OpenNfse\Repositories\LedgerCreditRepository::forgetColumnCache();
         }
@@ -139,6 +144,14 @@ final class CapsuleQueryStub
 
     public function whereIn(...$args): self
     {
+        return $this;
+    }
+
+    /** Só grava a chamada (coluna e valores) em Capsule::$whereNotIns. */
+    public function whereNotIn(string $column, array $values): self
+    {
+        Capsule::$whereNotIns[$this->table][] = [$column, $values];
+
         return $this;
     }
 
@@ -304,9 +317,13 @@ final class CapsuleConnectionStub
     /** @var array<int, object> resposta de select() sem $pdo */
     public static array $selectRows = [];
 
+    /** @var array<int, string> SQL recebido por select() */
+    public static array $selects = [];
+
     /** @return array<int, object> */
     public function select(string $sql, array $bindings = []): array
     {
+        self::$selects[] = $sql;
         if (self::$pdo === null) {
             return self::$selectRows;
         }

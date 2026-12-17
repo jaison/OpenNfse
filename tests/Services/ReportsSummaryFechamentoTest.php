@@ -75,7 +75,7 @@ final class ReportsSummaryFechamentoTest extends TestCase
             $this->assertContains('competenciaZip 2026-11-01 2026-11-30', $spy->calls);
         }
 
-        $html = ReportsFechamento::render(self::build(new SpyReportsSummarySource(), '2027-01-05')['fechamento'], null, 'tok', 1, true);
+        $html = ReportsFechamento::render(self::build(self::spyComNotas(), '2027-01-05')['fechamento'], null, 'tok', 1, true);
         $this->assertStringContainsString('<span class="nfse-fechchip__label">Fechamento dez/26</span>', $html);
         $this->assertStringContainsString('Fechamento de dezembro/2026', $html);
         $this->assertStringContainsString('<input type="hidden" name="data_inicial" value="2026-12-01" /><input type="hidden" name="data_final" value="2026-12-31" />', $html);
@@ -260,9 +260,17 @@ final class ReportsSummaryFechamentoTest extends TestCase
         return (new FiscalDocumentReportService())->buildCompetenciaZipDocuments($history, $notas, ['EMITIDA', 'CANCELADA'], $chaves);
     }
 
+    private static function spyComNotas(): SpyReportsSummarySource
+    {
+        $spy = new SpyReportsSummarySource();
+        $spy->competencia = ['total' => 3, 'canceladas' => 1, 'estrangeiras' => 0, 'valor_emitidas' => 300.0, 'valor_canceladas' => 100.0];
+
+        return $spy;
+    }
+
     public function testBotaoEnviaOsMesmosParametrosDosAtalhosDaAbaEmitidas(): void
     {
-        $html = ReportsFechamento::render(self::build(new SpyReportsSummarySource(), self::TODAY)['fechamento'], null, 'tok', 1, true);
+        $html = ReportsFechamento::render(self::build(self::spyComNotas(), self::TODAY)['fechamento'], null, 'tok', 1, true);
 
         $fields = static function (string $start, string $end): string {
             return '<input type="hidden" name="module" value="OpenNfse" /><input type="hidden" name="action" value="relatoriosExportZip" />'
@@ -285,7 +293,7 @@ final class ReportsSummaryFechamentoTest extends TestCase
         $this->assertSame(4, substr_count($html, 'value="relatoriosExportZip"'));
 
         // Baixado: o botão do painel vira secundário.
-        $done = ReportsFechamento::render(self::build(new SpyReportsSummarySource(), self::TODAY)['fechamento'], ['at' => '2026-12-03 09:14:00', 'admin_id' => 1, 'admin' => 'Ana', 'documentos' => 3], 'tok', 1, true);
+        $done = ReportsFechamento::render(self::build(self::spyComNotas(), self::TODAY)['fechamento'], ['at' => '2026-12-03 09:14:00', 'admin_id' => 1, 'admin' => 'Ana', 'documentos' => 3], 'tok', 1, true);
         $this->assertStringContainsString($fields('2026-11-01', '2026-11-30') . '<button type="submit" class="nfse-btn" title="', $done);
 
         // Os atalhos da aba Emitidas montam os parâmetros pelo mesmo método (sem filtro de fatura).
@@ -311,16 +319,19 @@ final class ReportsSummaryFechamentoTest extends TestCase
         $this->assertStringNotContainsString('relatoriosExportZip', $resumo);
     }
 
-    public function testBancoVazioMostraEstadoVazioEMantemOBotao(): void
+    public function testBancoVazioDizQueNaoHaNotasEDesligaODownload(): void
     {
         $source = new ReportsSummaryRepository(static fn (): array => []);
         $data = (new ReportsSummaryService($source))->build(ReportsSummaryService::resolvePeriod([], self::TODAY), self::TODAY);
         $this->assertSame(0, $data['fechamento']['total']);
 
         $html = ReportsFechamento::render($data['fechamento'], null, 'tok', 1, true);
-        $this->assertStringContainsString('Nenhuma nota emitida em novembro. O ZIP sai sem XMLs.', $html);
-        $this->assertStringContainsString('Baixar ZIP de novembro</button>', $html);
-        $this->assertStringContainsString('title="XMLs das 0 notas e dos 0 cancelamentos, em pastas: nfse_xml_112026.zip"', $html);
+        // Sem nota no mês não há XML: o botão vira "Sem notas neste mês", desligado, e o atalho do chip também.
+        $this->assertStringContainsString('Nenhuma nota emitida em novembro: não há XML para baixar.', $html);
+        $this->assertStringNotContainsString('O ZIP sai sem XMLs', $html);
+        $this->assertStringContainsString('<div class="nfse-fechpanel__sub">Sem notas neste mês</div>', $html);
+        $this->assertMatchesRegularExpression('#<button type="button" class="nfse-btn" disabled title="Nenhuma nota emitida em novembro\.">.*?Sem notas neste mês</button>#', $html);
+        $this->assertStringNotContainsString('Baixar ZIP de novembro</button>', $html);
+        $this->assertStringContainsString('<button type="submit" form="nfse-fech-dl" class="nfse-fechchip__dl" disabled', $html);
     }
-
 }
