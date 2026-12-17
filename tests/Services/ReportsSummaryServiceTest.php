@@ -132,17 +132,21 @@ final class ReportsSummaryServiceTest extends TestCase
         $this->assertSame(['total' => 0, 'recent' => []], $data['logs']);
 
         $html = ReportsSummaryView::render($data, 'tok', self::TODAY);
-        $this->assertStringContainsString('Resumo de dezembro de 2026', $html);
+        // Sem título "Resumo de ...": o período fica no card próprio, no padrão da Dashboard.
+        $this->assertStringNotContainsString('Resumo de', $html);
+        $this->assertStringContainsString('<span class="nfse-periodnav__label">Dezembro 2026</span>', $html);
         $this->assertStringContainsString('Nenhuma falha aberta.', $html);
         // Textos retirados do resumo.
         $this->assertStringNotContainsString('Nenhuma divergência entre pagamento e nota', $html);
         $this->assertStringNotContainsString('Comece pelos cards', $html);
         $this->assertStringNotContainsString('É o relatório usado no fechamento contábil', $html);
         $this->assertStringContainsString('Nenhuma nota emitida ou cancelada no período.', $html);
-        $this->assertStringContainsString('nenhuma conferência das DPS registrada', $html);
+        $this->assertStringContainsString('<span class="nfse-resumo__numtext">nenhuma conferência</span>', $html);
         $this->assertStringContainsString('Nenhuma requisição registrada no período.', $html);
-        $this->assertStringContainsString('<span class="nfse-badge nfse-badge--ok">Sem falhas</span>', $html);
-        $this->assertStringContainsString('<span class="nfse-badge nfse-badge--neutro">Manual</span>', $html);
+        // Sem selos nem bordas coloridas: cor só no ponto e no número.
+        $this->assertStringNotContainsString('nfse-badge', $html);
+        $this->assertStringNotContainsString('nfse-resumo__card--', $html);
+        $this->assertStringContainsString('>manual</span>', $html);
         $this->assertSame(6, substr_count($html, '<section class="nfse-card nfse-resumo__card'));
     }
 
@@ -185,24 +189,26 @@ final class ReportsSummaryServiceTest extends TestCase
         $this->assertContains('auditoriaDpsDoMes 2026-12', $spy->calls);
 
         $html = ReportsSummaryView::render($data, 'tok', self::TODAY);
-        $this->assertStringContainsString('<span class="nfse-badge nfse-badge--danger">Ação necessária</span>', $html);
-        $this->assertStringContainsString('falhas abertas; a mais antiga é de 10/12', $html);
-        $this->assertStringContainsString('Fatura #10490 · Mercado Vila Nova', $html);
-        $this->assertStringContainsString('Fatura #10481 · Ana Lima', $html);
-        $this->assertStringContainsString('E0712 &lt;b&gt;rejeitada&lt;/b&gt;', $html);
+        $this->assertStringNotContainsString('Ação necessária', $html);
+        $this->assertStringNotContainsString('Atenção', $html);
+        $this->assertStringContainsString('<span class="nfse-dot nfse-dot--danger" aria-hidden="true"></span><span class="nfse-resumo__value nfse-num nfse-resumo__value--danger">4</span><span class="nfse-resumo__numtext">abertas · mais antiga 10/12</span>', $html);
+        $this->assertStringContainsString('title="Mercado Vila Nova · Sem resposta da API"', $html);
+        $this->assertStringContainsString('#10490 · Sem resposta da API', $html);
+        $this->assertStringContainsString('title="Ana Lima · E0712 &lt;b&gt;rejeitada&lt;/b&gt;"', $html);
+        $this->assertStringContainsString('#10481 · E0712 &lt;b&gt;rejeitada&lt;/b&gt;', $html);
         $this->assertStringContainsString('Corrigir falhas', $html);
-        $this->assertStringContainsString('<span class="nfse-badge nfse-badge--warn">Atenção</span>', $html);
-        $this->assertStringContainsString('#10468 e #10473', $html);
-        $this->assertStringContainsString('NFS-e 1259 (#10455)', $html);
-        $this->assertStringContainsString('1 nota de fatura paga após a emissão', $html);
+        $this->assertStringContainsString('<span class="nfse-dot nfse-dot--warn" aria-hidden="true"></span><span class="nfse-resumo__value nfse-num">3</span><span class="nfse-resumo__numtext">divergências</span>', $html);
+        $this->assertStringContainsString('title="#10468 e #10473"', $html);
+        $this->assertStringContainsString('title="NFS-e 1259 (#10455)"', $html);
+        $this->assertStringContainsString('Fatura paga após a emissão', $html);
         $this->assertStringContainsString('R$ 41.230,00', $html);
-        $this->assertStringContainsString('128 notas, 5 delas canceladas', $html);
+        $this->assertStringContainsString('128 notas · 5 canceladas', $html);
         $this->assertStringContainsString('01 a 07/12', $html);
-        $this->assertStringContainsString('<span class="nfse-badge nfse-badge--ok">Sem divergências</span>', $html);
-        $this->assertStringContainsString('última conferência das DPS; dezembro ainda não conferido', $html);
+        $this->assertStringContainsString('>sem divergências</span>', $html);
+        $this->assertStringContainsString('última conferência · dezembro não conferido', $html);
         $this->assertStringContainsString('Em 02/12 (novembro): tudo certo.', $html);
         $this->assertStringContainsString('Conferir dezembro', $html);
-        $this->assertStringContainsString('requisições no período', $html);
+        $this->assertStringContainsString('<span class="nfse-resumo__numtext">no período</span>', $html);
         $this->assertStringContainsString('Fatura #10495 · Log #9', $html);
         $this->assertStringContainsString('16/12 14:32', $html);
     }
@@ -219,7 +225,7 @@ final class ReportsSummaryServiceTest extends TestCase
 
         $this->assertSame(250, $data['falhas']['total']);
         $this->assertTrue($data['falhas']['truncated']);
-        $this->assertStringContainsString('a mais antiga listada é de 01/12', ReportsSummaryView::render($data, '', self::TODAY));
+        $this->assertStringContainsString('abertas · mais antiga listada 01/12', ReportsSummaryView::render($data, '', self::TODAY));
     }
 
     public function testTotalDeFalhasVemSempreDaContagemDoMenu(): void
@@ -243,7 +249,7 @@ final class ReportsSummaryServiceTest extends TestCase
         $data = (new ReportsSummaryService($spy))->build(self::period([]));
         $this->assertSame(2, $data['falhas']['total']);
         $this->assertFalse($data['falhas']['truncated']);
-        $this->assertStringContainsString('falhas abertas; a mais antiga é de 14/12', ReportsSummaryView::render($data, '', self::TODAY));
+        $this->assertStringContainsString('abertas · mais antiga 14/12', ReportsSummaryView::render($data, '', self::TODAY));
     }
 
     public function testPersonalizadoUsaOMesDaDataInicialNasAbasMensais(): void
@@ -261,8 +267,8 @@ final class ReportsSummaryServiceTest extends TestCase
         $this->assertContains('nfseFaturaNaoPaga 2026-11-10 2026-12-05', $spy->calls);
         $this->assertStringContainsString('href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=auditoria&amp;mes=2026-11"', $html);
         $this->assertStringContainsString('href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=nfse_nao_pagas&amp;data_inicial=2026-11-10&amp;data_final=2026-12-05"', $html);
-        $this->assertStringContainsString('faturas pagas sem nota em novembro/2026', $html);
-        $this->assertStringContainsString('<span class="nfse-resumo__value nfse-num nfse-resumo__value--warn">3</span><span class="nfse-resumo__numtext">divergências entre pagamento e nota</span>', $html);
+        $this->assertStringContainsString('Pagas sem nota em novembro/2026', $html);
+        $this->assertStringContainsString('<span class="nfse-resumo__value nfse-num">3</span><span class="nfse-resumo__numtext">divergências</span>', $html);
 
         // Integridade: mesmo mês nos números e no link.
         $this->assertStringContainsString('DPS de novembro/2026 × API da Receita', $html);
@@ -273,7 +279,7 @@ final class ReportsSummaryServiceTest extends TestCase
         $spy->calls = [];
         $html = ReportsSummaryView::render((new ReportsSummaryService($spy))->build($period), '', self::TODAY);
         $this->assertContains('auditoriaDpsDoMes 2026-11', $spy->calls);
-        $this->assertStringContainsString('novembro/2026 conferido em 03/12', $html);
+        $this->assertStringContainsString('novembro/2026 em 03/12', $html);
     }
 
     public function testMesAtualEMesAnteriorNaoDizemOMes(): void
@@ -284,9 +290,9 @@ final class ReportsSummaryServiceTest extends TestCase
             $spy->calls = [];
             $html = ReportsSummaryView::render((new ReportsSummaryService($spy))->build(self::period(['periodo' => $periodo])), '', self::TODAY);
             $this->assertContains('pagasSemNota ' . $month . '-01 ' . (new \DateTimeImmutable($month . '-01'))->format('Y-m-t'), $spy->calls);
-            $this->assertStringContainsString('>fatura paga sem nota<', $html);
-            $this->assertStringContainsString('DPS do mês × API da Receita', $html);
-            $this->assertStringContainsString('divergência entre pagamento e nota no período', $html);
+            $this->assertStringContainsString('>Pagas sem nota</a>', $html);
+            $this->assertStringContainsString('>DPS × API da Receita</a>', $html);
+            $this->assertStringContainsString('<span class="nfse-resumo__numtext">divergência</span>', $html);
         }
     }
 
@@ -298,13 +304,12 @@ final class ReportsSummaryServiceTest extends TestCase
         $html = ReportsSummaryView::render($data, '', self::TODAY);
 
         $this->assertNotContains('auditoriaDpsDoMes 2026-12', $spy->calls, 'A última execução já é do mês.');
-        $this->assertStringContainsString('dezembro conferido em 05/12', $html);
-        $this->assertStringContainsString('3 divergências.', $html);
+        $this->assertStringContainsString('<span class="nfse-resumo__value nfse-num">05/12</span><span class="nfse-resumo__numtext">última conferência</span>', $html);
+        $this->assertStringContainsString('<span class="nfse-dot nfse-dot--warn" aria-hidden="true"></span>3 divergências</span>', $html);
 
         $spy->ultimaDps = ['audit_month' => '2026-12', 'status' => 'running', 'created_at' => '2026-12-16 09:00:00', 'processed_items' => 10, 'total_items' => 40];
         $html = ReportsSummaryView::render((new ReportsSummaryService($spy))->build(self::period([])), '', self::TODAY);
-        $this->assertStringContainsString('<span class="nfse-badge nfse-badge--neutro">Em andamento</span>', $html);
-        $this->assertStringContainsString('em andamento, 10 de 40 DPS.', $html);
+        $this->assertStringContainsString('>em andamento · 10 de 40</span>', $html);
     }
 
     // Links e ações
@@ -354,13 +359,17 @@ final class ReportsSummaryServiceTest extends TestCase
         // Exportar: a mesma exportação CSV (POST com token) da aba Emitidas, no período.
         $this->assertStringContainsString('<input type="hidden" name="action" value="relatoriosExport" /><input type="hidden" name="token" value="tok" /><input type="hidden" name="tab" value="emitidas" /><input type="hidden" name="invoiceid" value="" /><input type="hidden" name="data_inicial" value="2026-11-01" /><input type="hidden" name="data_final" value="2026-11-30" /><input type="hidden" name="status" value="EMITIDA,CANCELADA" />', $html);
         $this->assertSame(1, substr_count($html, 'value="relatoriosExport"'));
-        // Os outros POSTs são os 3 ZIPs por competência da faixa Fechamento contábil.
-        $this->assertSame(4, substr_count($html, 'method="post"'));
+        // Os ZIPs do Fechamento saíram dos cards: ficam no painel do submenu (ReportsFechamento).
+        $this->assertSame(1, substr_count($html, 'method="post"'));
 
-        // Período: Mês anterior marcado; Personalizado abre o formulário de datas.
-        $this->assertStringContainsString('<a class="nfse-chip" href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=resumo&amp;periodo=mes_anterior" aria-current="true">Mês anterior</a>', $html);
+        // Período: "No período ‹ Novembro 2026 ›", setas para outubro e para o mês atual, Hoje, 7 dias e Personalizado.
+        $this->assertStringContainsString('<span class="nfse-periodnav__label">Novembro 2026</span>', $html);
+        $this->assertStringContainsString('href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=resumo&amp;data_inicial=2026-10-01&amp;data_final=2026-10-31"', $html);
+        $this->assertStringContainsString('href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=resumo&amp;periodo=mes_atual"', $html);
+        $this->assertStringContainsString('<a class="nfse-chip" href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=resumo&amp;periodo=hoje">Hoje</a>', $html);
+        $this->assertStringContainsString('<a class="nfse-chip" href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=resumo&amp;periodo=7_dias">7 dias</a>', $html);
         $this->assertStringContainsString('<input type="hidden" name="periodo" value="personalizado" />', $html);
-        $this->assertStringContainsString('01/11 a 30/11/2026', $html);
+        $this->assertStringContainsString('<span class="nfse-relperiod__range">01/11 a 30/11/2026</span>', $html);
     }
 
     public function testFalhaAoMontarOResumoMostraMensagemGenericaEGravaLog(): void
@@ -400,7 +409,7 @@ final class ReportsSummaryServiceTest extends TestCase
         (new ReportsController())->showResumo($spy, self::TODAY, 'tok');
         $html = (string) ob_get_clean();
 
-        $this->assertStringContainsString('Resumo de dezembro de 2026', $html);
+        $this->assertStringContainsString('<span class="nfse-periodnav__label">Dezembro 2026</span>', $html);
         $methods = array_values(array_unique(array_map(static fn (string $c): string => explode(' ', $c)[0], $spy->calls)));
         sort($methods);
         // Só as leituras da fonte (banco); sem nota no período, nem a série por dia é lida.
@@ -419,6 +428,8 @@ final class ReportsSummaryServiceTest extends TestCase
             'Repositories/ReportsSummaryRepository.php',
             'Views/ReportsSummaryView.php',
             'Views/ReportsNav.php',
+            'Views/ReportsFechamento.php',
+            'Repositories/FechamentoZipRepository.php',
         ];
         $code = '';
         foreach ($files as $file) {

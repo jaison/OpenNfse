@@ -9,13 +9,14 @@ use OpenNfse\Repositories\ReportRepository;
 use OpenNfse\Repositories\ReportsSummaryRepository;
 use OpenNfse\Services\FiscalDocumentReportService;
 use OpenNfse\Services\ReportsSummaryService;
+use OpenNfse\Views\ReportsFechamento;
 use OpenNfse\Views\ReportsSummaryView;
 use PHPUnit\Framework\TestCase;
 use WHMCS\Database\Capsule;
 use WHMCS\Database\CapsuleConnectionStub;
 use WHMCS\Database\CapsuleQueryStub;
 
-/** Faixa "Fechamento contábil" do resumo: último mês fechado e ZIP por competência. */
+/** Fechamento de Relatórios (chip e painel do submenu): último mês fechado e ZIP por competência. */
 final class ReportsSummaryFechamentoTest extends TestCase
 {
     private const TODAY = '2026-12-16';
@@ -74,9 +75,10 @@ final class ReportsSummaryFechamentoTest extends TestCase
             $this->assertContains('competenciaZip 2026-11-01 2026-11-30', $spy->calls);
         }
 
-        $html = ReportsSummaryView::render(self::build(new SpyReportsSummarySource(), '2027-01-05'), 'tok', '2027-01-05');
-        $this->assertStringContainsString('<div class="nfse-fech__month">Dezembro/2026</div>', $html);
-        $this->assertStringContainsString('01/12 a 31/12/2026', $html);
+        $html = ReportsFechamento::render(self::build(new SpyReportsSummarySource(), '2027-01-05')['fechamento'], null, 'tok', 1, true);
+        $this->assertStringContainsString('<span class="nfse-fechchip__label">Fechamento dez/26</span>', $html);
+        $this->assertStringContainsString('Fechamento de dezembro/2026', $html);
+        $this->assertStringContainsString('<input type="hidden" name="data_inicial" value="2026-12-01" /><input type="hidden" name="data_final" value="2026-12-31" />', $html);
         $this->assertStringContainsString('nfse_xml_122026.zip', $html);
     }
 
@@ -118,15 +120,14 @@ final class ReportsSummaryFechamentoTest extends TestCase
         $this->assertSame($zip['valor'], $card['valor_emitidas']);
         $this->assertSame($zip['valor_canceladas'], $card['valor_canceladas']);
 
-        $html = ReportsSummaryView::render(['period' => ReportsSummaryService::resolvePeriod([], self::TODAY), 'fechamento' => $card] + self::emptyCards(), 'tok', self::TODAY);
-        $this->assertStringContainsString('R$ 1.090,00', $html);
-        $this->assertStringContainsString('7 notas emitidas em novembro', $html);
-        $this->assertStringContainsString('R$ 680,00', $html);
-        $this->assertStringContainsString('3 notas canceladas depois de emitidas', $html);
-        $this->assertStringContainsString('4 válidas (1 para estrangeiros) e 3 canceladas', $html);
-        $this->assertStringContainsString('XMLs das 7 notas e dos 3 cancelamentos, em pastas', $html);
-        $this->assertStringContainsString('<code class="nfse-fech__file">nfse_xml_112026.zip</code>', $html);
-        $this->assertStringContainsString('Competência = mês da data de emissão da nota. Só XML, sem PDF.', $html);
+        $html = ReportsFechamento::render($card, null, 'tok', 1, true);
+        // 4 números em fundo branco: Emitidas, Valor emitido, Canceladas e Valor cancelado.
+        $this->assertStringContainsString('<span class="nfse-fechpanel__kpilabel">Emitidas</span><span class="nfse-fechpanel__kpivalue nfse-num">7</span><span class="nfse-fechpanel__kpisub">4 válidas · 1 para estrangeiros</span>', $html);
+        $this->assertStringContainsString('<span class="nfse-fechpanel__kpilabel">Valor emitido</span><span class="nfse-fechpanel__kpivalue nfse-num">R$ 1.090,00</span>', $html);
+        $this->assertStringContainsString('<span class="nfse-fechpanel__kpilabel">Canceladas</span><span class="nfse-fechpanel__kpivalue nfse-num">3</span>', $html);
+        $this->assertStringContainsString('<span class="nfse-fechpanel__kpilabel">Valor cancelado</span><span class="nfse-fechpanel__kpivalue nfse-num">R$ 680,00</span>', $html);
+        $this->assertStringContainsString('title="XMLs das 7 notas e dos 3 cancelamentos, em pastas: nfse_xml_112026.zip"', $html);
+        $this->assertStringContainsString('<span class="nfse-fechpanel__info" title="Competência = mês da data de emissão da nota. Só XML, sem PDF.">', $html);
     }
 
     /**
@@ -261,7 +262,7 @@ final class ReportsSummaryFechamentoTest extends TestCase
 
     public function testBotaoEnviaOsMesmosParametrosDosAtalhosDaAbaEmitidas(): void
     {
-        $html = ReportsSummaryView::render(self::build(new SpyReportsSummarySource(), self::TODAY), 'tok', self::TODAY);
+        $html = ReportsFechamento::render(self::build(new SpyReportsSummarySource(), self::TODAY)['fechamento'], null, 'tok', 1, true);
 
         $fields = static function (string $start, string $end): string {
             return '<input type="hidden" name="module" value="OpenNfse" /><input type="hidden" name="action" value="relatoriosExportZip" />'
@@ -270,14 +271,22 @@ final class ReportsSummaryFechamentoTest extends TestCase
                 . '<input type="hidden" name="data_final" value="' . $end . '" /><input type="hidden" name="status" value="EMITIDA,CANCELADA" />'
                 . '<input type="hidden" name="cliente" value="" /><input type="hidden" name="zip_layout" value="competencia" />';
         };
-        $this->assertStringContainsString('<form class="nfse-inline-form" method="post" action="addonmodules.php">' . $fields('2026-11-01', '2026-11-30') . '<button type="submit" class="nfse-btn nfse-btn--primary nfse-fech__btn">', $html);
+        // Pendente: botão primário. O atalho do chip (formulário escondido) manda exatamente os mesmos campos.
+        $this->assertStringContainsString('<form class="nfse-inline-form" data-fech-download method="post" action="addonmodules.php">' . $fields('2026-11-01', '2026-11-30') . '<button type="submit" class="nfse-btn nfse-btn--primary" title="', $html);
         $this->assertStringContainsString('Baixar ZIP de novembro</button>', $html);
-        // Rodapé: os outros 2 meses fechados, com o mesmo download.
-        $this->assertStringContainsString($fields('2026-10-01', '2026-10-31') . '<button type="submit" class="nfse-fech__link">', $html);
-        $this->assertStringContainsString($fields('2026-09-01', '2026-09-30') . '<button type="submit" class="nfse-fech__link">', $html);
+        $this->assertStringStartsWith('<form id="nfse-fech-dl" class="nfse-fechchip__form" method="post" action="addonmodules.php" data-fech-download hidden>' . $fields('2026-11-01', '2026-11-30') . '</form>', $html);
+        $this->assertStringContainsString('<button type="submit" form="nfse-fech-dl" class="nfse-fechchip__dl"', $html);
+        // Rodapé: "Meses anteriores", com o mesmo download.
+        $this->assertStringContainsString('<span>Meses anteriores</span>', $html);
+        $this->assertStringContainsString($fields('2026-10-01', '2026-10-31') . '<button type="submit" class="nfse-fechpanel__link">', $html);
+        $this->assertStringContainsString($fields('2026-09-01', '2026-09-30') . '<button type="submit" class="nfse-fechpanel__link">', $html);
         $this->assertStringContainsString('Outubro/2026</button>', $html);
         $this->assertStringContainsString('Setembro/2026</button>', $html);
-        $this->assertSame(3, substr_count($html, 'value="relatoriosExportZip"'));
+        $this->assertSame(4, substr_count($html, 'value="relatoriosExportZip"'));
+
+        // Baixado: o botão do painel vira secundário.
+        $done = ReportsFechamento::render(self::build(new SpyReportsSummarySource(), self::TODAY)['fechamento'], ['at' => '2026-12-03 09:14:00', 'admin_id' => 1, 'admin' => 'Ana', 'documentos' => 3], 'tok', 1, true);
+        $this->assertStringContainsString($fields('2026-11-01', '2026-11-30') . '<button type="submit" class="nfse-btn" title="', $done);
 
         // Os atalhos da aba Emitidas montam os parâmetros pelo mesmo método (sem filtro de fatura).
         $this->assertSame([
@@ -291,15 +300,15 @@ final class ReportsSummaryFechamentoTest extends TestCase
         ], ReportsController::competenciaZipParams('2026-11-01', '2026-11-30'));
         $this->assertSame('nfse_xml_112026.zip', ReportsController::competenciaZipFilename('2026-11-01'));
 
-        // Ordem: a faixa é o primeiro bloco; depois o título com o período (chips e Personalizado); depois os 6 cards.
-        $fech = strpos($html, '<section class="nfse-card nfse-fech"');
-        $head = strpos($html, '<div class="nfse-resumo__head">');
-        $grid = strpos($html, '<div class="nfse-resumo__grid">');
-        $this->assertSame(strlen('<div class="nfse-ui nfse-page nfse-resumo">'), $fech);
-        $this->assertGreaterThan($fech, $head);
-        $this->assertGreaterThan($head, strpos($html, 'Resumo de dezembro de 2026'));
-        $this->assertGreaterThan($head, strpos($html, '<summary class="nfse-chip">Personalizado</summary>'));
-        $this->assertGreaterThan(strpos($html, 'Personalizado</summary>'), $grid);
+        // Ordem no Resumo: submenu (com o Fechamento), card do período (Hoje, 7 dias, Personalizado), 6 cards.
+        $resumo = ReportsSummaryView::render(self::build(new SpyReportsSummarySource(), self::TODAY), 'tok', self::TODAY, '<!--nav-->');
+        $period = strpos($resumo, '<section class="nfse-card nfse-relperiod"');
+        $grid = strpos($resumo, '<div class="nfse-resumo__grid">');
+        $this->assertSame(strlen('<div class="nfse-ui nfse-page nfse-resumo">'), strpos($resumo, '<!--nav-->'));
+        $this->assertSame(strlen('<div class="nfse-ui nfse-page nfse-resumo"><!--nav-->'), $period);
+        $this->assertGreaterThan($period, strpos($resumo, '<summary class="nfse-chip">Personalizado</summary>'));
+        $this->assertGreaterThan(strpos($resumo, 'Personalizado</summary>'), $grid);
+        $this->assertStringNotContainsString('relatoriosExportZip', $resumo);
     }
 
     public function testBancoVazioMostraEstadoVazioEMantemOBotao(): void
@@ -308,20 +317,10 @@ final class ReportsSummaryFechamentoTest extends TestCase
         $data = (new ReportsSummaryService($source))->build(ReportsSummaryService::resolvePeriod([], self::TODAY), self::TODAY);
         $this->assertSame(0, $data['fechamento']['total']);
 
-        $html = ReportsSummaryView::render($data, 'tok', self::TODAY);
+        $html = ReportsFechamento::render($data['fechamento'], null, 'tok', 1, true);
         $this->assertStringContainsString('Nenhuma nota emitida em novembro. O ZIP sai sem XMLs.', $html);
-        $this->assertStringNotContainsString('Valor das notas emitidas', $html);
         $this->assertStringContainsString('Baixar ZIP de novembro</button>', $html);
-        $this->assertStringContainsString('<code class="nfse-fech__file">nfse_xml_112026.zip</code>', $html);
-        $this->assertStringContainsString('XMLs das 0 notas e dos 0 cancelamentos, em pastas', $html);
+        $this->assertStringContainsString('title="XMLs das 0 notas e dos 0 cancelamentos, em pastas: nfse_xml_112026.zip"', $html);
     }
 
-    /** @return array<string, mixed> os 6 cards sem dados */
-    private static function emptyCards(): array
-    {
-        $data = self::build(new SpyReportsSummarySource(), self::TODAY);
-        unset($data['period'], $data['fechamento']);
-
-        return $data;
-    }
 }

@@ -16,31 +16,31 @@ use OpenNfse\Views\Dashboard\DashboardPeriod;
  */
 final class ReportsPage
 {
-    /** Título e frase de cada página (item do submenu, chave de ReportsNav::GROUPS). */
+    /** Título e frase curta de cada página (item do submenu, chave de ReportsNav::GROUPS), as mesmas dos cards do Resumo. */
     public const PAGES = [
         'falhas' => [
             'title' => 'Falhas de emissão',
-            'summary' => 'Notas com erro ou rejeitadas que só saem com correção manual: abra a fatura, corrija e reemita.',
+            'summary' => 'Corrigir e reemitir',
         ],
         'fatura_nfse' => [
             'title' => 'Fatura × NFS-e',
-            'summary' => 'Pagamento e nota que não batem: fatura paga sem NFS-e, ou NFS-e de fatura que não está paga.',
+            'summary' => 'Pagamento e nota que não batem',
         ],
         'notas' => [
             'title' => 'Notas do período',
-            'summary' => 'Notas emitidas e canceladas no período, com valores e XMLs para o fechamento contábil.',
+            'summary' => 'Emitidas e canceladas',
         ],
         'historico' => [
             'title' => 'Histórico fiscal',
-            'summary' => 'Consulta: documentos e eventos fiscais de cada fatura ao longo do tempo (emissões, cancelamentos e registros antigos).',
+            'summary' => 'Linha do tempo de uma fatura',
         ],
         'integridade' => [
             'title' => 'Integridade',
-            'summary' => 'Duas conferências técnicas do mês: as DPS na API da Receita e a pasta de XMLs no disco.',
+            'summary' => 'DPS × API e pasta de XMLs',
         ],
         'logs' => [
             'title' => 'Logs da API',
-            'summary' => 'Requisições e respostas trocadas com a API, para investigar um erro ou enviar ao suporte.',
+            'summary' => 'Requisições trocadas com a API',
         ],
     ];
 
@@ -100,8 +100,8 @@ final class ReportsPage
     }
 
     /**
-     * Período por intervalo de uma página. periodo=mes_atual|mes_anterior|todas|personalizado, ou só
-     * data_inicial/data_final (intervalo igual ao mês atual ou ao anterior vira o atalho), ou mes (Y-m,
+     * Período por intervalo de uma página. periodo=mes_atual|mes_anterior|hoje|7_dias|todas|personalizado, ou só
+     * data_inicial/data_final (intervalo igual ao mês atual, ao anterior, a hoje ou aos 7 dias vira o atalho), ou mes (Y-m,
      * como o resumo manda para as abas mensais). Sem nada, $default ('mes_atual' ou 'todas').
      * O mês atual vai até hoje. "todas" devolve datas vazias.
      *
@@ -135,6 +135,13 @@ final class ReportsPage
         if ($periodo === 'mes_anterior') {
             return ['key' => 'mes_anterior', 'start' => $previous['start'], 'end' => $previous['end']];
         }
+        $seven = (new \DateTimeImmutable($today))->modify('-6 days')->format('Y-m-d');
+        if ($periodo === 'hoje') {
+            return ['key' => 'hoje', 'start' => $today, 'end' => $today];
+        }
+        if ($periodo === '7_dias') {
+            return ['key' => '7_dias', 'start' => $seven, 'end' => $today];
+        }
         if ($start === '' && $end === '' && $acceptMonth) {
             $mes = $read('mes');
             if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $mes) === 1) {
@@ -155,6 +162,12 @@ final class ReportsPage
         }
         if ($start === $previous['start'] && $end === $previous['end']) {
             return ['key' => 'mes_anterior', 'start' => $start, 'end' => $end];
+        }
+        if ($start === $today && $end === $today) {
+            return ['key' => 'hoje', 'start' => $start, 'end' => $end];
+        }
+        if ($start === $seven && $end === $today) {
+            return ['key' => '7_dias', 'start' => $start, 'end' => $end];
         }
 
         return ['key' => 'personalizado', 'start' => $start, 'end' => $end];
@@ -196,48 +209,64 @@ final class ReportsPage
     }
 
     /**
-     * Seletor de período por intervalo: atalhos (links) e "Personalizado" (form GET recolhível com as datas).
-     * $keep são os filtros da página que seguem junto (cliente, fatura...); nunca ações nem paginação.
+     * Seletor de período no padrão da Dashboard: "No período ‹ Dezembro 2026 ›", os atalhos Hoje e 7 dias,
+     * "Todas as datas" (quando a página aceita) e "Personalizado" (form GET recolhível com as datas). As
+     * setas trocam de mês. $keep são os filtros da página que seguem junto (cliente, fatura...); nunca
+     * ações nem paginação.
      *
      * @param array{key: string, start: string, end: string} $period
-     * @param array<int, string> $options chaves de RANGE_OPTIONS
+     * @param array<int, string> $options chaves de RANGE_OPTIONS (todas e personalizado viram atalhos; os meses ficam nas setas)
      * @param array<string, mixed> $keep
      */
     public static function rangePicker(string $tab, array $period, array $options, array $keep, string $today, string $allLabel = 'todas as datas'): string
     {
-        $html = '<div class="nfse-relpage__period">';
-        $html .= '<div class="nfse-relpage__eyebrow">' . Ui::h(self::rangeEyebrow($period, $allLabel)) . '</div>';
-        $html .= '<nav class="nfse-seg" aria-label="Período">';
-        foreach ($options as $key) {
-            if (!isset(self::RANGE_OPTIONS[$key])) {
-                continue;
-            }
-            $current = $period['key'] === $key;
-            if ($key === 'personalizado') {
-                $html .= '<details class="nfse-custom nfse-seg__custom">';
-                $html .= '<summary class="nfse-seg__item"' . ($current ? ' aria-current="true"' : '') . '>Personalizado</summary>';
-                $html .= '<form class="nfse-custom__panel" method="get" action="addonmodules.php">';
-                $hidden = ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => $tab, 'periodo' => 'personalizado'];
-                foreach (self::cleanKeep($keep) as $k => $v) {
-                    $hidden[$k] = $v;
-                }
-                $html .= Ui::hidden($hidden);
-                $html .= '<label class="nfse-field">Data inicial<input class="nfse-input" type="date" name="data_inicial" value="' . Ui::h((string) $period['start']) . '" required></label>';
-                $html .= '<label class="nfse-field">Data final<input class="nfse-input" type="date" name="data_final" value="' . Ui::h((string) $period['end']) . '" required></label>';
-                $html .= '<button class="nfse-btn nfse-btn--primary" type="submit">Aplicar</button>';
-                $html .= '</form></details>';
-                continue;
-            }
-            $href = self::url($tab, [], ['periodo' => $key] + self::cleanKeep($keep));
-            $html .= '<a class="nfse-seg__item" href="' . Ui::h($href) . '"' . ($current ? ' aria-current="true"' : '') . '>' . Ui::h(self::RANGE_OPTIONS[$key]) . '</a>';
+        if (!DashboardPeriod::isDate($today)) {
+            $today = date('Y-m-d');
+        }
+        $keep = self::cleanKeep($keep);
+        $currentMonth = substr($today, 0, 7);
+        $base = $period['key'] === 'todas' || (string) $period['start'] === '' ? $currentMonth : substr((string) $period['start'], 0, 7);
+        $first = new \DateTimeImmutable($base . '-01');
+        $monthLink = static function (\DateTimeImmutable $m) use ($tab, $keep, $currentMonth): string {
+            $params = $m->format('Y-m') === $currentMonth
+                ? ['periodo' => 'mes_atual']
+                : ['data_inicial' => $m->format('Y-m-01'), 'data_final' => $m->format('Y-m-t')];
+
+            return self::url($tab, [], $params + $keep);
+        };
+        $next = $first->modify('+1 month');
+
+        $chips = [];
+        foreach (['hoje' => 'Hoje', '7_dias' => '7 dias'] as $key => $label) {
+            $chips[] = [$label, self::url($tab, [], ['periodo' => $key] + $keep), $period['key'] === $key];
+        }
+        if (in_array('todas', $options, true)) {
+            $chips[] = [self::RANGE_OPTIONS['todas'], self::url($tab, [], ['periodo' => 'todas'] + $keep), $period['key'] === 'todas'];
+        }
+        $custom = '';
+        if (in_array('personalizado', $options, true)) {
+            $custom = self::customForm(
+                ['module' => 'OpenNfse', 'action' => 'relatorios', 'tab' => $tab, 'periodo' => 'personalizado'] + $keep,
+                (string) $period['start'],
+                (string) $period['end'],
+                $period['key'] === 'personalizado'
+            );
         }
 
-        return $html . '</nav></div>';
+        return '<div class="nfse-relpage__period">' . self::periodNav(
+            'No período',
+            self::periodLabel($period, $allLabel),
+            self::rangeEyebrow($period, $allLabel),
+            $monthLink($first->modify('-1 month')),
+            $next->format('Y-m') <= $currentMonth ? $monthLink($next) : '',
+            $chips,
+            $custom
+        ) . '</div>';
     }
 
     /**
-     * Seletor de mês (abas mensais): setas para o mês anterior e o seguinte, o mês escolhido e os atalhos
-     * Mês atual / Mês anterior. Todos os links levam mes e os filtros de $keep.
+     * Seletor de mês (abas mensais), no mesmo padrão: "Mês ‹ Novembro 2026 ›" e os atalhos Mês atual /
+     * Mês anterior. Todos os links levam mes e os filtros de $keep.
      *
      * @param array<string, mixed> $keep
      */
@@ -251,26 +280,96 @@ final class ReportsPage
         $next = $first->modify('+1 month')->format('Y-m');
         $current = substr($today, 0, 7);
         $previous = (new \DateTimeImmutable(substr($today, 0, 8) . '01'))->modify('-1 month')->format('Y-m');
-        $label = DashboardPeriod::monthName((int) $first->format('n')) . '/' . $first->format('Y');
+        $label = DashboardPeriod::monthName((int) $first->format('n')) . ' ' . $first->format('Y');
         $link = static fn (string $m): string => self::url($tab, ['mes' => $m], self::cleanKeep($keep));
 
-        $html = '<div class="nfse-relpage__period">';
-        $html .= '<div class="nfse-relpage__eyebrow">Mês de referência · ' . Ui::h($label) . '</div>';
-        $html .= '<div class="nfse-relpage__months">';
-        $html .= '<nav class="nfse-monthnav" aria-label="Mês de referência">';
-        $html .= '<a class="nfse-monthnav__step" href="' . Ui::h($link($prev)) . '" aria-label="Mês anterior a ' . Ui::h($label) . '">‹</a>';
-        $html .= '<span class="nfse-monthnav__label">' . Ui::h($label) . '</span>';
-        $html .= $next <= $current
-            ? '<a class="nfse-monthnav__step" href="' . Ui::h($link($next)) . '" aria-label="Mês seguinte a ' . Ui::h($label) . '">›</a>'
-            : '<span class="nfse-monthnav__step" aria-disabled="true">›</span>';
-        $html .= '</nav>';
-        $html .= '<nav class="nfse-seg" aria-label="Atalhos de mês">';
+        $chips = [];
         foreach ([$current => 'Mês atual', $previous => 'Mês anterior'] as $m => $text) {
-            $html .= '<a class="nfse-seg__item" href="' . Ui::h($link((string) $m)) . '"' . ($month === (string) $m ? ' aria-current="true"' : '') . '>' . Ui::h($text) . '</a>';
+            $chips[] = [$text, $link((string) $m), $month === (string) $m];
         }
-        $html .= '</nav></div></div>';
 
-        return $html;
+        return '<div class="nfse-relpage__period">' . self::periodNav(
+            'Mês',
+            $label,
+            'Mês de referência: ' . $label,
+            $link($prev),
+            $next <= $current ? $link($next) : '',
+            $chips,
+            ''
+        ) . '</div>';
+    }
+
+    /**
+     * Peça comum dos seletores (Resumo e páginas internas), com as classes da Dashboard: título, setas,
+     * rótulo, atalhos (chips) e o "Personalizado" pronto em $customHtml. $nextHref vazio desativa a seta.
+     *
+     * @param array<int, array{0: string, 1: string, 2: bool}> $chips rótulo, link e se está ativo
+     */
+    public static function periodNav(string $title, string $label, string $labelTitle, string $prevHref, string $nextHref, array $chips, string $customHtml): string
+    {
+        $html = '<div class="nfse-relperiodnav">';
+        $html .= '<span class="nfse-relperiodnav__title">' . Ui::h($title) . '</span>';
+        $html .= '<div class="nfse-periodnav" role="group" aria-label="' . Ui::h($title) . '">';
+        $html .= '<a class="nfse-btn nfse-btn--icon nfse-btn--xs" href="' . Ui::h($prevHref) . '" aria-label="Mês anterior">' . self::chevron('prev') . '</a>';
+        $html .= '<span class="nfse-periodnav__label"' . ($labelTitle !== '' ? ' title="' . Ui::h($labelTitle) . '"' : '') . '>' . Ui::h($label) . '</span>';
+        $html .= $nextHref !== ''
+            ? '<a class="nfse-btn nfse-btn--icon nfse-btn--xs" href="' . Ui::h($nextHref) . '" aria-label="Próximo mês">' . self::chevron('next') . '</a>'
+            : '<span class="nfse-btn nfse-btn--icon nfse-btn--xs" aria-disabled="true" aria-label="Próximo mês">' . self::chevron('next') . '</span>';
+        $html .= '<nav class="nfse-chips nfse-chips--sm" aria-label="Atalhos de período">';
+        foreach ($chips as [$text, $href, $current]) {
+            $html .= '<a class="nfse-chip" href="' . Ui::h($href) . '"' . ($current ? ' aria-current="true"' : '') . '>' . Ui::h($text) . '</a>';
+        }
+        $html .= $customHtml . '</nav></div>';
+
+        return $html . '</div>';
+    }
+
+    /**
+     * "Personalizado": form GET recolhível com as duas datas (sem limite na data final).
+     *
+     * @param array<string, mixed> $hidden
+     */
+    public static function customForm(array $hidden, string $start, string $end, bool $current): string
+    {
+        $html = '<details class="nfse-custom">';
+        $html .= '<summary class="nfse-chip"' . ($current ? ' aria-current="true"' : '') . '>Personalizado</summary>';
+        $html .= '<form class="nfse-custom__panel" method="get" action="addonmodules.php">';
+        $html .= Ui::hidden($hidden);
+        $html .= '<label class="nfse-field">Data inicial<input class="nfse-input" type="date" name="data_inicial" value="' . Ui::h($start) . '" required></label>';
+        $html .= '<label class="nfse-field">Data final<input class="nfse-input" type="date" name="data_final" value="' . Ui::h($end) . '" required></label>';
+        $html .= '<button class="nfse-btn nfse-btn--primary" type="submit">Aplicar</button>';
+
+        return $html . '</form></details>';
+    }
+
+    /**
+     * Rótulo do seletor: "Dezembro 2026" (mês), "Hoje", "Últimos 7 dias", "Todas as datas" ou o intervalo.
+     *
+     * @param array{key: string, start: string, end: string} $period
+     */
+    public static function periodLabel(array $period, string $allLabel = 'todas as datas'): string
+    {
+        $start = (string) $period['start'];
+        $end = (string) $period['end'];
+        switch ($period['key']) {
+            case 'todas':
+                return mb_strtoupper(mb_substr($allLabel, 0, 1, 'UTF-8'), 'UTF-8') . mb_substr($allLabel, 1, null, 'UTF-8');
+            case 'hoje':
+                return 'Hoje';
+            case '7_dias':
+                return 'Últimos 7 dias';
+        }
+        if (DashboardPeriod::isDate($start) && ($period['key'] === 'mes_atual' || DashboardPeriod::isFullMonth($start, $end))) {
+            return DashboardPeriod::monthName((int) substr($start, 5, 2)) . ' ' . substr($start, 0, 4);
+        }
+
+        return substr(self::rangeEyebrow($period, $allLabel), strlen('Período · '));
+    }
+
+    private static function chevron(string $dir): string
+    {
+        return '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+            . ($dir === 'prev' ? '<path d="M15 6l-6 6 6 6"></path>' : '<path d="M9 6l6 6-6 6"></path>') . '</svg>';
     }
 
     /**
@@ -369,6 +468,16 @@ final class ReportsPage
             . Ui::button('Limpar', ['ghost'], ['href' => $clearHref]) . '</div>';
 
         return $html . '</form></section>';
+    }
+
+    /**
+     * Aviso neutro (sem cor), num card: para estado e orientação; os avisos coloridos (Ui::callout) ficam
+     * só para problema real. $bodyHtml chega pronto.
+     */
+    public static function note(string $title, string $bodyHtml = ''): string
+    {
+        return '<section class="nfse-card nfse-relnote" role="status"><div class="nfse-relnote__title">' . Ui::h($title) . '</div>'
+            . ($bodyHtml !== '' ? '<div class="nfse-relnote__body">' . $bodyHtml . '</div>' : '') . '</section>';
     }
 
     /** Campo de filtro que ocupa o espaço que sobrar na linha. */

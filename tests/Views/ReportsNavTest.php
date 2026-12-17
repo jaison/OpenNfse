@@ -51,9 +51,12 @@ final class ReportsNavTest extends TestCase
     {
         $html = ReportsNav::render('falhas', []);
 
-        $this->assertStringContainsString('<a class="nfse-relnav__back" href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=resumo"><span aria-hidden="true">←</span> Resumo</a>', $html);
+        // "Resumo" é o primeiro item (sem a seta "←"), e não está ativo numa página interna.
+        $this->assertStringContainsString('<a class="nfse-relnav__item nfse-relnav__item--resumo" href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=resumo"><svg', $html);
+        $this->assertStringNotContainsString('←', $html);
+        $this->assertStringStartsWith('<div class="nfse-relbar"><nav class="nfse-card nfse-relnav" aria-label="Relatórios">', $html);
         preg_match_all('/<span class="nfse-relnav__label">([^<]+)<\/span>/', $html, $m);
-        $this->assertSame(['Falhas de emissão', 'Fatura × NFS-e', 'Notas do período', 'Histórico fiscal', 'Integridade', 'Logs da API'], $m[1]);
+        $this->assertSame(['Resumo', 'Falhas de emissão', 'Fatura × NFS-e', 'Notas do período', 'Histórico fiscal', 'Integridade', 'Logs da API'], $m[1]);
         // Item de uma aba só não tem segunda linha.
         $this->assertStringNotContainsString('nfse-relnav__sub"', $html);
         $this->assertSame(['Falhas de emissão'], self::currentLabels($html));
@@ -122,14 +125,42 @@ final class ReportsNavTest extends TestCase
     {
         $html = ReportsNav::render('emitidas', [], [
             'falhas' => ['text' => '3', 'tone' => 'danger'],
-            'integridade' => ['text' => '02/12', 'tone' => 'ok'],
+            'fatura_nfse' => ['text' => '2', 'tone' => 'warn'],
+            'integridade' => ['text' => '02/12', 'tone' => ''],
             'logs' => ['text' => ''],
         ]);
 
-        $this->assertStringContainsString('<span class="nfse-relnav__label">Falhas de emissão</span><span class="nfse-badge nfse-badge--danger">3</span></a>', $html);
-        $this->assertStringContainsString('<span class="nfse-relnav__label">Integridade</span><span class="nfse-badge nfse-badge--ok">02/12</span></a>', $html);
+        // Cinza por padrão; cor só na exceção: ponto e número vermelhos (falhas) e ponto âmbar (divergências).
+        $this->assertStringContainsString('<span class="nfse-relnav__label">Falhas de emissão</span><span class="nfse-relnav__count nfse-relnav__count--danger"><span class="nfse-dot nfse-dot--danger" aria-hidden="true"></span>3</span></a>', $html);
+        $this->assertStringContainsString('<span class="nfse-relnav__label">Fatura × NFS-e</span><span class="nfse-relnav__count"><span class="nfse-dot nfse-dot--warn" aria-hidden="true"></span>2</span></a>', $html);
+        $this->assertStringContainsString('<span class="nfse-relnav__label">Integridade</span><span class="nfse-relnav__count">02/12</span></a>', $html);
         $this->assertStringContainsString('<span class="nfse-relnav__label">Logs da API</span></a>', $html);
-        $this->assertSame(2, substr_count($html, '<span class="nfse-badge'));
+        $this->assertStringNotContainsString('nfse-badge', $html);
+    }
+
+    public function testResumoAtivoNoResumo(): void
+    {
+        $html = ReportsNav::render('resumo', [], [], '<details id="nfse-fech"></details>');
+
+        $this->assertStringContainsString('<a class="nfse-relnav__item nfse-relnav__item--resumo" href="addonmodules.php?module=OpenNfse&amp;action=relatorios&amp;tab=resumo" aria-current="page">', $html);
+        $this->assertSame(1, substr_count($html, 'aria-current='));
+        // O chip do Fechamento entra no mesmo bloco do submenu, depois do card.
+        $this->assertStringStartsWith('<div class="nfse-relbar nfse-relbar--fech"><nav class="nfse-card nfse-relnav"', $html);
+        $this->assertStringEndsWith('</nav><details id="nfse-fech"></details></div>', $html);
+    }
+
+    /** O submenu é o mesmo em todas as páginas de Relatórios: mesmos itens e links, só muda o ativo. */
+    public function testSubmenuIgualEmTodasAsPaginas(): void
+    {
+        $tabs = array_merge(['resumo'], array_keys(\OpenNfse\Controllers\ReportsController::TAB_METHODS));
+        $base = null;
+        foreach ($tabs as $tab) {
+            $html = ReportsNav::render($tab, []);
+            $this->assertSame(1, substr_count($html, 'aria-current='), $tab);
+            $normalized = (string) preg_replace('/ aria-current="[^"]+"/', '', $html);
+            $base ??= $normalized;
+            $this->assertSame($base, $normalized, $tab);
+        }
     }
 
     public function testGroupOf(): void

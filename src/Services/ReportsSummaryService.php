@@ -27,7 +27,7 @@ final class ReportsSummaryService
     }
 
     /**
-     * Período do resumo. Aceita periodo=mes_atual|mes_anterior|personalizado (com data_inicial e data_final)
+     * Período do resumo. Aceita periodo=mes_atual|mes_anterior|hoje|7_dias|personalizado (com data_inicial e data_final)
      * e também só data_inicial/data_final ou mes, que são os filtros que o submenu leva de uma aba para o
      * resumo: um intervalo igual ao mês atual ou ao anterior volta a ser esse atalho. O mês atual vai até hoje.
      *
@@ -51,6 +51,10 @@ final class ReportsSummaryService
 
         if ($periodo === 'mes_atual') {
             return self::period('mes_atual', substr($today, 0, 8) . '01', $today);
+        }
+        if ($periodo === 'hoje' || $periodo === '7_dias') {
+            $p = DashboardPeriod::resolve($periodo, '', '', $today);
+            return self::period($periodo, $p['start'], $p['end']);
         }
         if ($periodo === 'mes_anterior') {
             $p = DashboardPeriod::resolve('mes_anterior', '', '', $today);
@@ -96,6 +100,23 @@ final class ReportsSummaryService
         }
 
         return 'Resumo de ' . self::rangeLabel($start, $end);
+    }
+
+    /**
+     * Rótulo do seletor de período, no padrão da Dashboard: "Dezembro 2026" para um mês (o atual vai até
+     * hoje), "16/12/2026" para um dia e o intervalo nos demais casos.
+     *
+     * @param array{periodo: string, start: string, end: string} $period
+     */
+    public static function navLabel(array $period): string
+    {
+        $start = $period['start'];
+        $end = $period['end'];
+        if (($period['periodo'] === 'mes_atual' || DashboardPeriod::isFullMonth($start, $end)) && DashboardPeriod::isDate($start)) {
+            return DashboardPeriod::monthName((int) substr($start, 5, 2)) . ' ' . substr($start, 0, 4);
+        }
+
+        return self::rangeLabel($start, $end);
     }
 
     /** "01/12 a 16/12/2026", "16/12/2026" ou "20/11/2025 a 10/01/2026". */

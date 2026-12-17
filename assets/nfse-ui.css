@@ -1055,3 +1055,115 @@
 }
 .nfse-relcallout__actions { margin-top: var(--space-2); }
 .nfse-callout .nfse-relcallout__actions .nfse-btn { text-decoration: none; }
+/* Relatórios V3b: submenu em card branco com o chip do Fechamento, painel do Fechamento, período no
+   padrão da Dashboard e cards e páginas internas com menos cor (cor só no ponto e no número). */
+.nfse-dot--warn { background: #d99a1e; }
+.nfse-rel-content { gap: var(--space-4); }
+.nfse-relbar { position: relative; display: flex; flex-direction: column; }
+.nfse-ui .nfse-relnav { padding: 6px var(--space-2); background: var(--surface-card); }
+.nfse-relbar--fech .nfse-relnav { padding-right: 250px; }
+.nfse-relnav__main { gap: 2px; }
+.nfse-ui a.nfse-relnav__item { gap: 6px; min-height: 30px; padding: 5px 9px; border: 0; border-radius: var(--radius-lg); }
+.nfse-ui a.nfse-relnav__item:hover { background: var(--surface-subtle); color: var(--ink); }
+.nfse-ui a.nfse-relnav__item[aria-current], .nfse-ui a.nfse-relnav__item[aria-current]:hover { background: var(--badge-emitida-bg); border: 0; color: var(--badge-emitida-ink); font-weight: 600; }
+.nfse-relnav__item svg { flex: none; }
+.nfse-relnav__sep { height: 18px; margin: 0 var(--space-1); background: var(--border); }
+.nfse-relnav__count { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+.nfse-relnav__count .nfse-dot { width: 6px; height: 6px; }
+.nfse-relnav__count--danger { font-weight: 600; color: var(--danger-ink); }
+.nfse-relnav__item[aria-current] .nfse-relnav__count { color: inherit; }
+/* Chip do Fechamento: o <summary> fica no canto do submenu; o painel abre logo abaixo, no fluxo. */
+.nfse-fech2 > summary { list-style: none; }
+.nfse-fech2 > summary::-webkit-details-marker { display: none; }
+.nfse-fechchip { position: absolute; top: 6px; right: var(--space-2); display: inline-flex; align-items: center; gap: var(--space-2); min-height: 32px; padding: 2px 3px 2px var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface-card); font-size: 13px; line-height: 20px; color: var(--ink); cursor: pointer; white-space: nowrap; }
+.nfse-fech2[open] > .nfse-fechchip { background: var(--surface-subtle); }
+.nfse-fechchip:hover { background: var(--surface-subtle); }
+.nfse-fechchip__dot { width: 8px; height: 8px; border-radius: var(--radius-pill); background: #d99a1e; }
+.nfse-fech2.is-done .nfse-fechchip__dot { background: #1e8a4c; }
+.nfse-fechchip__label { font-weight: 600; }
+.nfse-fechchip__state { color: var(--muted); }
+.nfse-fechchip__chev { color: var(--muted); transition: transform .15s; }
+.nfse-fech2[open] .nfse-fechchip__chev { transform: rotate(180deg); }
+.nfse-fechchip__sep { width: 1px; height: 18px; background: var(--border); }
+.nfse-ui button.nfse-fechchip__dl { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-pill); background: none; color: var(--ink-2); cursor: pointer; }
+.nfse-ui button.nfse-fechchip__dl:hover { background: var(--badge-emitida-bg); color: var(--accent); }
+.nfse-ui .nfse-fechpanel { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-4); padding: 18px var(--space-5); }
+.nfse-fechpanel__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.nfse-fechpanel__text { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.nfse-ui h3.nfse-fechpanel__title { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 18px; line-height: 24px; font-weight: 600; color: var(--ink); }
+.nfse-fechpanel__info { display: inline-flex; color: var(--muted); cursor: help; }
+.nfse-fechpanel__sub { display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; color: var(--muted); }
+.nfse-fechpanel__sub .nfse-dot { width: 7px; height: 7px; }
+.nfse-fechpanel__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.nfse-fechpanel__actions form { margin: 0; }
+.nfse-fechpanel__actions .nfse-btn { display: inline-flex; align-items: center; gap: 6px; }
+.nfse-ui button.nfse-fechpanel__close { color: var(--accent); }
+.nfse-fechpanel__kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.nfse-fechpanel__kpi { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 0 var(--space-5); border-left: 1px solid var(--border); }
+.nfse-fechpanel__kpi:first-child { padding-left: 0; border-left: 0; }
+.nfse-fechpanel__kpilabel { font-size: 13px; line-height: 18px; color: var(--muted); }
+.nfse-fechpanel__kpivalue { font-size: 26px; line-height: 32px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nfse-fechpanel__kpisub { font-size: 12px; line-height: 16px; color: var(--muted); }
+.nfse-fechpanel__empty { font-size: 12px; line-height: 16px; color: var(--muted); }
+.nfse-fechpanel__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) 14px; padding-top: var(--space-3); border-top: 1px solid var(--divider); font-size: 12px; line-height: 16px; color: var(--muted); }
+.nfse-fechpanel__foot form { margin: 0; }
+.nfse-ui button.nfse-fechpanel__link { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--accent); cursor: pointer; }
+.nfse-ui button.nfse-fechpanel__link:hover { color: var(--accent-hover); text-decoration: underline; }
+/* Período no padrão da Dashboard. */
+.nfse-relperiodnav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.nfse-relperiodnav__title { font-size: 13px; line-height: 20px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+.nfse-relperiodnav .nfse-periodnav__label { font-size: 15px; font-weight: 700; }
+.nfse-relperiodnav .nfse-chips--sm { margin-left: 4px; }
+.nfse-ui .nfse-relperiod { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-5); }
+.nfse-relperiod .nfse-custom__panel { left: 0; right: auto; z-index: 30; }
+.nfse-relperiod__range { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Cabeçalho das páginas internas: título e linha curta; período à direita. */
+.nfse-relpage__head { align-items: center; }
+.nfse-ui h2.nfse-relpage__title { font-size: 20px; line-height: 26px; }
+.nfse-relpage__summary { margin-top: 2px; }
+.nfse-relpage__period { flex-direction: row; align-items: center; }
+/* Cards do Resumo. */
+.nfse-ui .nfse-resumo__card { gap: var(--space-3); padding: var(--space-5); border-color: var(--border); }
+.nfse-resumo__cardhead { flex-direction: column; align-items: flex-start; gap: 2px; }
+.nfse-ui h3.nfse-resumo__cardtitle { font-size: 18px; line-height: 24px; }
+.nfse-ui .nfse-resumo__cardhead p.nfse-resumo__text { font-size: 13px; line-height: 18px; color: var(--muted); }
+.nfse-resumo__number .nfse-dot { width: 8px; height: 8px; }
+.nfse-resumo__number { gap: 8px; }
+.nfse-resumo__value--danger { color: var(--danger-ink); }
+.nfse-resumo__numtext { font-size: 13px; line-height: 18px; }
+.nfse-resumo__row { justify-content: space-between; padding: 7px 0; }
+.nfse-ui .nfse-resumo__row .nfse-resumo__rowtitle { flex: 1; min-width: 0; font-size: 13px; line-height: 18px; font-weight: 400; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nfse-resumo__rowtitle a { color: inherit; text-decoration: none; }
+.nfse-resumo__rowtitle a:hover { color: var(--accent); text-decoration: underline; }
+.nfse-resumo__rowside { display: inline-flex; align-items: center; gap: 6px; }
+.nfse-resumo__rowside .nfse-dot { width: 6px; height: 6px; }
+.nfse-resumo__rowside--strong { font-weight: 600; color: var(--ink); }
+.nfse-ui .nfse-resumo__actions { padding-top: 0; border-top: 0; margin-top: auto; }
+/* Páginas internas: abas e selos discretos, KPIs com divisórias e avisos neutros. */
+.nfse-ui a.nfse-reltabs__item { gap: 2px; padding: var(--space-2) var(--space-3); }
+.nfse-ui a.nfse-reltabs__item[aria-current="page"] { border-color: transparent; }
+.nfse-reltabs__label { font-size: 14px; }
+.nfse-reltabs .nfse-badge { padding: 0; background: none; color: var(--muted); font-weight: 400; font-size: 12px; }
+.nfse-reltabs .nfse-badge--danger { color: var(--danger-ink); font-weight: 600; }
+.nfse-reltabs__item[aria-current="page"] .nfse-badge:not(.nfse-badge--danger) { color: inherit; }
+.nfse-relkpi + .nfse-relkpi { padding-left: var(--space-4); border-left: 1px solid var(--divider); }
+.nfse-relkpi__label { font-weight: 400; color: var(--muted); }
+.nfse-relkpi__value--ok, .nfse-relkpi__value--canceled { color: var(--ink); }
+.nfse-ui .nfse-relnote { display: flex; flex-direction: column; gap: 6px; padding: 14px var(--space-5); }
+.nfse-relnote__title { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--ink); }
+.nfse-relnote__body { font-size: 12px; line-height: 18px; color: var(--ink-2); }
+@container nfse-page (max-width: 999px) {
+  .nfse-fechpanel__kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: var(--space-3); }
+  .nfse-fechpanel__kpi:nth-child(3) { padding-left: 0; border-left: 0; }
+}
+@container nfse-page (max-width: 899px) {
+  .nfse-relbar--fech .nfse-relnav { padding-right: var(--space-2); }
+  .nfse-fechchip { position: static; align-self: flex-end; margin-top: var(--space-2); }
+  .nfse-relpage__period { flex-basis: 100%; }
+}
+@container nfse-page (max-width: 699px) {
+  .nfse-fechchip { align-self: stretch; justify-content: space-between; }
+  .nfse-relkpi + .nfse-relkpi { padding-left: 0; border-left: 0; }
+  .nfse-fechpanel__kpis { grid-template-columns: minmax(0, 1fr); }
+  .nfse-fechpanel__kpi { padding-left: 0; border-left: 0; }
+}

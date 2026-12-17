@@ -10,6 +10,7 @@ use OpenNfse\Module;
 use OpenNfse\Repositories\ApiAuditRepository;
 use OpenNfse\Repositories\ConfigRepository;
 use OpenNfse\Repositories\DpsApiAuditRepository;
+use OpenNfse\Repositories\FechamentoZipRepository;
 use OpenNfse\Repositories\FiscalHistoryRepository;
 use OpenNfse\Repositories\GroupServiceCodeRepository;
 use OpenNfse\Repositories\LogRepository;
@@ -39,6 +40,7 @@ use WHMCS\Database\Capsule;
 use OpenNfse\Controllers\Support\AdminHelpersTrait;
 use OpenNfse\Views\ReportView;
 use OpenNfse\Views\ReportsNav;
+use OpenNfse\Views\ReportsFechamento;
 use OpenNfse\Views\ReportsPage;
 use OpenNfse\Views\ReportsSummaryView;
 use OpenNfse\Views\Ui;
@@ -234,7 +236,7 @@ final class ReportsController
         }
 
         echo '<div class="nfse-ui nfse-page">';
-        echo ReportsNav::render($active, $_GET, $this->subnavPills());
+        echo ReportsNav::render($active, $_GET, $this->subnavPills(), $this->fechamentoHtml(null, false, date('Y-m-d'), (new TokenService())->token()));
         echo '<div class="nfse-rel-content">';
 
         $method = self::TAB_METHODS[$active];
@@ -294,7 +296,68 @@ final class ReportsController
             return;
         }
 
-        echo ReportsSummaryView::render($data, $token ?? (new TokenService())->token(), $today);
+        $token ??= (new TokenService())->token();
+        $nav = ReportsNav::render(self::RESUMO_TAB, $_GET, self::resumoPills($data), $this->fechamentoHtml($data['fechamento'] ?? null, true, $today, $token));
+        echo ReportsSummaryView::render($data, $token, $today, $nav);
+    }
+
+    /**
+     * Contagens do submenu no Resumo: as mesmas leituras dos cards, sem consulta a mais. Falhas em
+     * vermelho, Fatura × NFS-e com ponto âmbar quando há divergência, as demais em cinza.
+     *
+     * @param array<string, mixed> $data ReportsSummaryService::build()
+     * @return array<string, array{text: string, tone: string}>
+     */
+    public static function resumoPills(array $data): array
+    {
+        $int = static fn (int $n): string => number_format($n, 0, ',', '.');
+        $pills = [];
+        $falhas = (int) ($data['falhas']['total'] ?? 0);
+        if ($falhas > 0) {
+            $pills['falhas'] = ['text' => $int($falhas), 'tone' => 'danger'];
+        }
+        $divergencias = (int) ($data['fatura_nfse']['divergencias'] ?? 0);
+        if ($divergencias > 0) {
+            $pills['fatura_nfse'] = ['text' => $int($divergencias), 'tone' => 'warn'];
+        }
+        $notas = (int) ($data['notas']['total'] ?? 0);
+        if ($notas > 0) {
+            $pills['notas'] = ['text' => $int($notas), 'tone' => ''];
+        }
+        $last = $data['integridade']['last'] ?? null;
+        $ts = is_array($last) && (string) ($last['date'] ?? '') !== '' ? strtotime((string) $last['date']) : false;
+        if ($ts !== false) {
+            $pills['integridade'] = ['text' => date('d/m', $ts), 'tone' => ''];
+        }
+        $logs = (int) ($data['logs']['total'] ?? 0);
+        if ($logs > 0) {
+            $pills['logs'] = ['text' => $int($logs), 'tone' => ''];
+        }
+
+        return $pills;
+    }
+
+    /**
+     * Chip e painel do Fechamento para o submenu: números da competência (os do Resumo, quando já lidos)
+     * e o último download registrado (FechamentoZipRepository, busca indexada por correlation_id).
+     * Sem os números, o submenu sai sem o chip.
+     *
+     * @param array<string, mixed>|null $card ReportsSummaryService::fechamentoCard()
+     */
+    private function fechamentoHtml(?array $card, bool $isResumo, string $today, string $token): string
+    {
+        try {
+            $card ??= (new ReportsSummaryService(new ReportsSummaryRepository(fn (): array => array_keys($this->getAuditoriaActiveGatewayMap()))))->fechamentoCard($today);
+        } catch (\Throwable $e) {
+            return '';
+        }
+        try {
+            $download = (new FechamentoZipRepository())->latest((string) ($card['month'] ?? ''));
+        } catch (\Throwable $e) {
+            $download = null;
+        }
+
+        return ReportsFechamento::render($card, $download, $token, (int) ($_SESSION['adminid'] ?? 0), $isResumo);
     }
 
     /**
@@ -320,8 +383,8 @@ final class ReportsController
                 $info = ReportsSummaryService::runInfo($run);
                 $ts = $info['date'] !== '' ? strtotime($info['date']) : false;
                 if ($ts !== false) {
-                    $tone = $info['running'] ? 'neutro' : ($info['issues'] > 0 ? 'warn' : 'ok');
-                    $pills['integridade'] = ['text' => date('d/m', $ts), 'tone' => $tone];
+                    // Cinza, como no Resumo: a cor do submenu fica para falhas e divergências de Fatura × NFS-e.
+                    $pills['integridade'] = ['text' => date('d/m', $ts), 'tone' => ''];
                 }
             }
         } catch (\Throwable $e) {
@@ -805,13 +868,13 @@ final class ReportsController
         if (empty($gatewayKeys)) {
             echo Ui::callout('warn', 'Nenhum gateway ativo', 'Nenhum gateway ativo e habilitado no addon foi encontrado para a auditoria.');
         }
-        echo self::faturaNfseCallout();
-        if (!empty($gatewayKeys)) {
-            echo ReportsPage::fold(
+        echo ReportsPage::folds(
+            self::faturaNfseCallout(),
+            !empty($gatewayKeys) ? ReportsPage::fold(
                 'Gateways conferidos',
                 implode(', ', array_values($gatewayMap)) . ' (ativos e habilitados no addon). Sem gateway ativo, aparece o aviso “Nenhum gateway ativo”.'
-            );
-        }
+            ) : ''
+        );
 
         $rowsHtml = '';
         foreach ($rows as $row) {
@@ -865,11 +928,12 @@ final class ReportsController
     /** Aviso comum das duas abas de Fatura × NFS-e. */
     public static function faturaNfseCallout(): string
     {
-        return Ui::callout(
-            'info',
+        // Orientação, não problema: bloco recolhido neutro, sem cor.
+        return ReportsPage::fold(
             'O que fazer com cada divergência',
-            'Paga sem NFS-e: revise e emita manualmente na fatura, se for o caso. NFS-e de fatura não paga: quando cabível, cancele a nota à mão. ',
-            '<a href="addonmodules.php?module=OpenNfse&amp;action=alertas">Ver alertas de NFS-e</a>'
+            'Paga sem NFS-e: emita na fatura. Não paga: cancele à mão, se cabível.',
+            '<p class="nfse-rel-note">Paga sem NFS-e: revise e emita manualmente na fatura, se for o caso. NFS-e de fatura não paga: quando cabível, cancele a nota à mão. '
+            . '<a href="addonmodules.php?module=OpenNfse&amp;action=alertas">Ver alertas de NFS-e</a></p>'
         );
     }
 
@@ -938,7 +1002,7 @@ final class ReportsController
         if ($issueCount > 0) {
             echo Ui::callout('warn', 'Foram encontradas ' . $issueCount . ' divergências técnicas entre filesystem e base para este mês', $statusText);
         } else {
-            echo Ui::callout('ok', 'Nenhuma divergência técnica entre a pasta mensal e o xml_path atual das notas', $statusText);
+            echo ReportsPage::note('Nenhuma divergência técnica entre a pasta mensal e o xml_path atual das notas', $statusText !== '' ? Ui::h($statusText) : '');
         }
 
         echo ReportsPage::folds(
@@ -1440,7 +1504,7 @@ final class ReportsController
         }
 
         if (!is_array($run)) {
-            echo Ui::callout('info', 'Nenhuma execução neste mês', 'Clique em "Iniciar auditoria assíncrona" para criar uma execução em lotes da conferência por DPS.', '<div class="nfse-actions nfse-relcallout__actions">' . $startButton . '</div>');
+            echo ReportsPage::note('Nenhuma execução neste mês', Ui::h('Clique em "Iniciar auditoria assíncrona" para criar uma execução em lotes da conferência por DPS.') . '<div class="nfse-actions nfse-relcallout__actions">' . $startButton . '</div>');
             echo ReportsPage::folds($whyFold);
             return;
         }
@@ -1498,7 +1562,10 @@ final class ReportsController
         // Nova execução: o mesmo form GET (start_auditoria=1), junto da execução atual.
         $runBody .= '<div class="nfse-actions nfse-relcallout__actions">' . $startButton . '</div>';
         $runBody .= '</div>';
-        echo Ui::callout($isRunning ? 'info' : ($lastRunError !== '' ? 'warn' : 'ok'), 'Execução assíncrona #' . $runId, '', $runBody);
+        // Cor só quando a execução terminou com erro; em andamento ou concluída, bloco neutro.
+        echo $lastRunError !== '' && !$isRunning
+            ? Ui::callout('warn', 'Execução assíncrona #' . $runId, '', $runBody)
+            : ReportsPage::note('Execução assíncrona #' . $runId, $runBody);
 
         echo ReportsPage::folds(
             $whyFold,
@@ -2470,6 +2537,10 @@ final class ReportsController
             throw new NfseModuleException('Nenhum XML foi encontrado para exportação em lote.');
         }
 
+        if ($useCompetenciaLayout) {
+            self::recordCompetenciaZipDownload($dataInicial, count($documents));
+        }
+
         $filename = $useCompetenciaLayout
             ? $this->buildCompetenciaZipFilename($dataInicial)
             : 'nfse_xml_' . $tab . '_' . date('Ymd_His') . '.zip';
@@ -2479,6 +2550,22 @@ final class ReportsController
         readfile($zipPath);
         @unlink($zipPath);
         exit;
+    }
+
+    /**
+     * Registra o download do ZIP por competência que deu certo (Fechamento): competência pela data
+     * inicial, admin da sessão e quantidade de documentos. Uma falha no registro não impede o download.
+     */
+    public static function recordCompetenciaZipDownload(string $dataInicial, int $documents, ?FechamentoZipRepository $repo = null): void
+    {
+        if (preg_match('/^(\d{4}-\d{2})-\d{2}$/', trim($dataInicial), $m) !== 1) {
+            return;
+        }
+        try {
+            ($repo ?? new FechamentoZipRepository())->record($m[1], (int) ($_SESSION['adminid'] ?? 0), $documents);
+        } catch (\Throwable $e) {
+            // O ZIP sai mesmo sem o registro.
+        }
     }
 
     private function ensureFiscalHistoryReady(): void

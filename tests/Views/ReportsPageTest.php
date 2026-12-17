@@ -99,7 +99,7 @@ final class ReportsPageTest extends TestCase
     {
         $html = ReportsPage::monthPicker('historico_fiscal', '2026-11', ['invoiceid' => '7', 'run_id' => '9'], '2026-12-16');
 
-        $this->assertStringContainsString('Mês de referência · Novembro/2026', $html);
+        $this->assertStringContainsString('<span class="nfse-periodnav__label" title="Mês de referência: Novembro 2026">Novembro 2026</span>', $html);
         $hrefs = self::hrefs($html);
         $this->assertSame(['2026-10', '2026-12', '2026-12', '2026-11'], array_map(static fn (string $h): string => self::queryOf($h)['mes'], $hrefs));
         foreach ($hrefs as $href) {
@@ -108,7 +108,7 @@ final class ReportsPageTest extends TestCase
         }
         $this->assertStringContainsString('aria-current="true">Mês anterior</a>', $html);
         // Mês atual: a seta do mês seguinte fica desligada.
-        $this->assertStringContainsString('<span class="nfse-monthnav__step" aria-disabled="true">›</span>', ReportsPage::monthPicker('xml_auditoria', '2026-12', [], '2026-12-16'));
+        $this->assertStringContainsString('<span class="nfse-btn nfse-btn--icon nfse-btn--xs" aria-disabled="true" aria-label="Próximo mês">', ReportsPage::monthPicker('xml_auditoria', '2026-12', [], '2026-12-16'));
     }
 
     /** @return array<string, array{0: string}> */

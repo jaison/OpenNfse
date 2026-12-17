@@ -62,14 +62,10 @@ final class ReportsSummaryNotasBarrasTest extends TestCase
         $this->assertSame($notas['emitidas'], array_sum(array_column($notas['bars'], 'validas')));
 
         $html = ReportsSummaryView::render($data, 'tok', self::TODAY);
-        $this->assertStringContainsString('12 notas, 8 delas canceladas', $html);
-        $this->assertStringContainsString('<span class="nfse-resumo__label">Notas por semana</span>', $html);
-        $this->assertStringContainsString('<span class="nfse-resumo__key">Válidas</span><span class="nfse-resumo__key nfse-resumo__key--canceled">Canceladas</span>', $html);
-        // 01 a 07/12: 2 válidas e 3 canceladas; a maior barra (08 a 14/12) tem 6.
-        $this->assertStringContainsString('<span class="nfse-resumo__barlabel">01 a 07/12</span><span class="nfse-resumo__track" aria-hidden="true">'
-            . '<span class="nfse-resumo__fill" style="width:33.3%"></span><span class="nfse-resumo__fill nfse-resumo__fill--canceled" style="width:50%"></span></span>'
-            . '<span class="nfse-resumo__barvalue nfse-num">5 <span class="nfse-resumo__barsplit">(2 + 3)</span></span>', $html);
-        $this->assertStringContainsString('<span class="nfse-resumo__barvalue nfse-num">1</span>', $html);
+        $this->assertStringContainsString('12 notas · 8 canceladas', $html);
+        // Uma linha por semana: total e, discreto, as canceladas; o detalhe vai na dica.
+        $this->assertStringContainsString('<div class="nfse-resumo__row" title="2 válidas e 3 canceladas"><span class="nfse-resumo__rowtitle">01 a 07/12</span><span class="nfse-resumo__rowside">5 · 3 canc.</span></div>', $html);
+        $this->assertMatchesRegularExpression('#<span class="nfse-resumo__rowside">1</span>#', $html);
         $this->assertStringNotContainsString('sem as canceladas', $html);
     }
 
@@ -86,7 +82,7 @@ final class ReportsSummaryNotasBarrasTest extends TestCase
         $this->assertSame([], $data['notas']['bars']);
         $html = ReportsSummaryView::render($data, 'tok', self::TODAY);
         $this->assertStringContainsString('Nenhuma nota emitida ou cancelada no período.', $html);
-        $this->assertStringNotContainsString('Notas por semana', $html);
+        $this->assertStringNotContainsString('canc.', $html);
     }
 
     private static function fixtureDb(bool $withRows = true): \PDO

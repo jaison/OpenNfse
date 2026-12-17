@@ -46,6 +46,12 @@ final class ReportsPagesRenderTest extends TestCase
         return $html;
     }
 
+    /** "Dezembro 2026": rótulo do seletor no mês atual. */
+    private static function currentMonthLabel(): string
+    {
+        return \OpenNfse\Views\Dashboard\DashboardPeriod::monthName((int) date('n')) . ' ' . date('Y');
+    }
+
     /** @return array<string, array{0: string, 1: string}> aba => [aba, página] */
     public static function tabs(): array
     {
@@ -120,7 +126,7 @@ final class ReportsPagesRenderTest extends TestCase
     {
         $html = self::render('emitidas', ['status' => 'EMITIDA']);
 
-        $this->assertStringContainsString('aria-current="true">Mês atual</a>', $html);
+        $this->assertStringContainsString('>' . self::currentMonthLabel() . '</span>', $html);
         $this->assertStringNotContainsString('Todas as datas', $html);
         $this->assertStringContainsString('<details class="nfse-relmore" open><summary class="nfse-relmore__toggle">Mais filtros: Status</summary>', $html);
         $this->assertStringContainsString('<input type="hidden" name="action" value="relatoriosExport" />', $html);
@@ -200,7 +206,7 @@ final class ReportsPagesRenderTest extends TestCase
         $today = date('Y-m-d');
         $html = self::render('nfse_nao_pagas');
 
-        $this->assertStringContainsString('aria-current="true">Mês atual</a>', $html);
+        $this->assertStringContainsString('>' . self::currentMonthLabel() . '</span>', $html);
         $this->assertStringContainsString('<input type="hidden" name="data_inicial" value="' . date('Y-m-01') . '" />', $html);
         $this->assertStringContainsString('<input type="hidden" name="data_final" value="' . $today . '" />', $html);
         $this->assertStringContainsString('tab=nfse_nao_pagas&amp;periodo=todas">Todas as datas</a>', $html);
@@ -231,7 +237,7 @@ final class ReportsPagesRenderTest extends TestCase
             $this->assertArrayNotHasKey('page', $q);
         }
         $this->assertMatchesRegularExpression('/tipo_registro=CANCELAMENTO[^"]*" aria-current="page"/', $m[0]);
-        $this->assertStringContainsString('Mês de referência · Outubro/2026', $html);
+        $this->assertStringContainsString('<span class="nfse-periodnav__label" title="Mês de referência: Outubro 2026">Outubro 2026</span>', $html);
         $this->assertStringContainsString('Consulta: este relatório não tem exportação', $html);
         $this->assertStringContainsString('<span class="nfse-reltabs__label">Cancelamentos</span><span class="nfse-badge nfse-badge--cancelada">2</span>', $html);
         $this->assertStringContainsString('<span class="nfse-reltabs__label">Todos</span><span class="nfse-badge nfse-badge--neutro">9</span>', $html);
