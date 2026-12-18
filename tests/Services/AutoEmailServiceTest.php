@@ -19,8 +19,9 @@ final class AutoEmailServiceTest extends TestCase
 
     public function testOnNotaEmitidaNeverThrows(): void
     {
-        // O stub do Capsule não tem orderBy(): a leitura da configuração falha e o erro precisa ser contido,
-        // porque uma falha de e-mail não pode derrubar a emissão nem mudar o status da fila.
+        // A leitura da configuração falha e o erro precisa ser contido, porque uma falha de e-mail
+        // não pode derrubar a emissão nem mudar o status da fila.
+        Capsule::$firstErrors['mod_opennfse_config'] = new \RuntimeException('banco fora');
         Capsule::$rows['mod_opennfse_notas'] = [
             (object) ['id' => 1, 'invoiceid' => 10, 'status' => 'EMITIDA', 'chave_acesso' => 'CHAVE'],
         ];
@@ -31,6 +32,7 @@ final class AutoEmailServiceTest extends TestCase
 
     public function testProcessRetriesNeverThrows(): void
     {
+        Capsule::$firstErrors['mod_opennfse_config'] = new \RuntimeException('banco fora');
         (new AutoEmailService())->processRetries();
         $this->addToAssertionCount(1);
     }

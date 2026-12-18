@@ -68,6 +68,13 @@ Código: `WhmcsCustomerRepository::getCustomFieldValue()` e [`EmissionPolicyServ
 - O valor é comparado com as opções sem diferenciar maiúsculas de minúsculas e ignorando acentos e espaços extras. Valor vazio, ou cliente sem linha em `tblcustomfieldsvalues`, vale como "Não configurado".
 - O valor define o gatilho da emissão automática do cliente e vale antes do grupo e da regra global. Opções, como criar o campo e avisos em [FLUXOS.md](FLUXOS.md#custom-field-por-cliente).
 
+### E-mail automático (custom field)
+
+Código: `WhmcsCustomerRepository::getCustomFieldValue()` e [`AutomaticEmailPolicy`](../src/Services/AutomaticEmailPolicy.php).
+
+- Lido de `tblcustomfieldsvalues` com `relid = tblclients.id` e `fieldid = mod_opennfse_config.auto_email_customfield_id` (`0` desliga).
+- Define se o cliente recebe o e-mail automático da NFS-e e vale antes de `auto_send_nfse_email`. Opções em [FLUXOS.md](FLUXOS.md#e-mail-automático-por-cliente).
+
 ## Fatura (`tblinvoices`)
 
 Código: [`WhmcsInvoiceRepository`](../src/Repositories/WhmcsInvoiceRepository.php), [`EmissionEligibilityService`](../src/Services/EmissionEligibilityService.php) e [`InvoiceFinancialsService`](../src/Services/InvoiceFinancialsService.php).
@@ -123,7 +130,7 @@ Criadas e atualizadas pelos arquivos de [`migrations/`](../migrations/):
 
 | Tabela | Conteúdo |
 |---|---|
-| `mod_opennfse_config` | Ambiente, leiaute da DPS (`dps_leiaute`: `auto`, `pre_nt009` ou `nt009`), certificado, prestador, tributação, padrões do tomador, fila, política de emissão automática (`auto_emit_trigger`, `auto_emit_scope`, `auto_emit_group_ids`, `auto_emit_customfield_id`), e-mail, DANFS-e, aviso da área do cliente, retenção e metadados de cron, IBGE e atualização (`update_*`, inclusive `update_package_url`, `update_package_sha256` e `update_channel`). |
+| `mod_opennfse_config` | Ambiente, leiaute da DPS (`dps_leiaute`: `auto`, `pre_nt009` ou `nt009`), certificado, prestador, tributação, padrões do tomador, fila, política de emissão automática (`auto_emit_trigger`, `auto_emit_scope`, `auto_emit_group_ids`, `auto_emit_customfield_id`), e-mail (`auto_send_nfse_email`, `auto_email_customfield_id`), DANFS-e, aviso da área do cliente, retenção e metadados de cron, IBGE e atualização (`update_*`, inclusive `update_package_url`, `update_package_sha256` e `update_channel`). |
 | `mod_opennfse_notas` | Uma linha por fatura: status, `id_dps`, chave, número, competência, `xml_path`, dados de cancelamento, erro, contador de E2404 e controle do e-mail automático. |
 | `mod_opennfse_notas_history` | Histórico fiscal: cada emissão, cancelamento e snapshot. |
 | `mod_opennfse_queue` | Fila: status, tentativas, consultas, `next_check_at`, `last_error`, `correlation_id`, `allow_unpaid` e `origem` (`gerada`, `paga` ou `manual`). |

@@ -177,4 +177,50 @@ final class AutomaticEmailPolicyTest extends TestCase
     {
         $this->assertCount(AutomaticEmailPolicy::MAX_RETRIES, AutomaticEmailPolicy::RETRY_DELAYS_SECONDS);
     }
+
+    /** @return array<string, array{0: ?string, 1: bool, 2: bool, 3: bool}> valor, com global ligada, desligada, aviso */
+    public static function customFieldValues(): array
+    {
+        return [
+            'sem valor' => [null, true, false, false],
+            'vazio' => ['', true, false, false],
+            'só espaços' => ["  \u{00A0}", true, false, false],
+            'não configurado' => ['Não configurado', true, false, false],
+            'enviar' => ['Enviar automaticamente', true, true, false],
+            'não enviar' => ['Não enviar automaticamente', false, false, false],
+            'sem acento e maiúsculas' => [' NAO  enviar AUTOMATICAMENTE ', false, false, false],
+            'desconhecido' => ['Talvez', true, false, true],
+        ];
+    }
+
+    /** @dataProvider customFieldValues */
+    public function testDecideByCustomFieldThenGlobal(?string $value, bool $withOn, bool $withOff, bool $unknown): void
+    {
+        $on = AutomaticEmailPolicy::decide(true, $value);
+        $off = AutomaticEmailPolicy::decide(false, $value);
+
+        $this->assertSame([$withOn, $withOff], [$on['enabled'], $off['enabled']]);
+        $this->assertSame([$unknown, $unknown], [$on['unknown'], $off['unknown']]);
+    }
+
+    public function testClientOptOutHasItsOwnLoggedReason(): void
+    {
+        $reason = AutomaticEmailPolicy::decide(true, AutomaticEmailPolicy::CF_NAO_ENVIAR)['reason'];
+
+        $this->assertSame(AutomaticEmailPolicy::SKIP_CLIENT_DISABLED, $reason);
+        $this->assertSame($reason, AutomaticEmailPolicy::skipReason(false, $this->nota(), $reason));
+        $this->assertTrue(AutomaticEmailPolicy::shouldLogSkip($reason));
+        $this->assertSame(
+            AutomaticEmailPolicy::SKIP_CONFIG_DISABLED,
+            AutomaticEmailPolicy::decide(false, null)['reason']
+        );
+    }
+
+    public function testCustomFieldOptionTexts(): void
+    {
+        $this->assertSame(
+            ['Não configurado', 'Enviar automaticamente', 'Não enviar automaticamente'],
+            array_keys(AutomaticEmailPolicy::customFieldOptions())
+        );
+    }
 }
