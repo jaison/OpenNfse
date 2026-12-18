@@ -108,16 +108,21 @@ final class NotaRepository
     /**
      * Notas com nova tentativa de e-mail automático vencida, das mais antigas para as mais novas.
      *
+     * @param array<int, int> $excludeIds notas já avaliadas neste ciclo, para buscar as seguintes
      * @return array<int, array<string, mixed>>
      */
-    public function findAutomaticEmailRetriesDue(string $now, int $limit): array
+    public function findAutomaticEmailRetriesDue(string $now, int $limit, array $excludeIds = []): array
     {
-        $rows = Capsule::table('mod_opennfse_notas')
+        $query = Capsule::table('mod_opennfse_notas')
             ->where('email_automatico_status', 'FALHOU')
             ->whereNotNull('email_automatico_proxima_tentativa_at')
             ->where('email_automatico_proxima_tentativa_at', '<=', $now)
             ->where('status', 'EMITIDA')
-            ->whereColumn('email_automatico_chave', 'chave_acesso')
+            ->whereColumn('email_automatico_chave', 'chave_acesso');
+        if ($excludeIds !== []) {
+            $query->whereNotIn('id', $excludeIds);
+        }
+        $rows = $query
             ->orderBy('email_automatico_proxima_tentativa_at', 'asc')
             ->limit(max(1, $limit))
             ->get();

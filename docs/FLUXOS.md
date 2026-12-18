@@ -16,7 +16,8 @@ Todas ficam em `mod_opennfse_config` e são editadas em **Addons > OpenNfse > Co
 | `auto_emit_customfield_id` | `0` | Custom field de cliente que define a regra por cliente (`0` desliga). Exige `queue_enabled`. Ver [Custom field por cliente](#custom-field-por-cliente). |
 | `auto_emit_on_payment` | `0` | Configuração anterior a `auto_emit_trigger`. Fica gravada como espelho (`1` quando o gatilho não é `nunca`) e só é lida quando `auto_emit_trigger` não tem valor válido: `1` vale como `paga`, `0` como `nunca`. Não aparece mais na tela. |
 | `allow_manual_unpaid` | `0` | Permite enfileirar pelo botão **Emitir NFS-e** faturas `Unpaid` (exige `queue_enabled`). Vale independente do gatilho automático, do grupo e do custom field do cliente. |
-| `auto_send_nfse_email` | `0` | Envia XML e PDF ao cliente uma vez por nota, quando ela passa a `EMITIDA` com chave de acesso, com ou sem fila. Ver [Envio automático](#envio-automático). |
+| `auto_send_nfse_email` | `0` | Envia XML e PDF ao cliente uma vez por nota, quando ela passa a `EMITIDA` com chave de acesso, com ou sem fila. Vale para o cliente sem regra própria em `auto_email_customfield_id`. Ver [Envio automático](#envio-automático). |
+| `auto_email_customfield_id` | `0` | Custom field de cliente que define, por cliente, o envio automático do e-mail (`0` desliga). Vale antes de `auto_send_nfse_email` e não exige a fila. Ver [E-mail automático por cliente](#e-mail-automático-por-cliente). |
 | `queue_wait_status_interval_seconds` | `120` | Intervalo base entre consultas de itens em `WAIT_STATUS` (limitado entre 30 e 3600 s). |
 | `logs_retention_days` | `90` | Dias de retenção de `mod_opennfse_logs` (`0` desativa a limpeza). |
 | `queue_done_retention_days` | `30` | Dias de retenção dos itens `DONE` e `RESOLVIDO` da fila (`0` desativa a limpeza). |
@@ -471,7 +472,7 @@ A origem recomendada é o cron do WHMCS, pelo hook `AfterCronJob`. `cron.php` co
    - processa a fila (`processBatch(20)`);
    - consulta até 50 notas `PROCESSANDO` (as consultadas há mais tempo primeiro), pulando faturas com item ativo na fila para não haver consulta paralela da mesma nota. Exceção na consulta marca a nota como `ERRO` (log `CRON_ERROR`);
    - consulta até 50 notas `EMITIDA` sem chave para recuperar a chave, com a mesma exclusão.
-5. Executa as novas tentativas vencidas do e-mail automático (`AutoEmailService::processRetries()`, até 20 por ciclo), com ou sem fila, desde que `auto_send_nfse_email = 1`.
+5. Executa as novas tentativas vencidas do e-mail automático (`AutoEmailService::processRetries()`, até 20 por ciclo), com ou sem fila, para os clientes que recebem o e-mail automático (custom field do cliente ou, sem ele, `auto_send_nfse_email = 1`).
 6. Faz a [conferência diferida do total](#conferência-diferida-do-total) dos alertas de NFS-e (`runAlertChecks()`), com a fila ligada ou não. Uma falha nessa etapa vai para o log `NFSE_ALERTA_ERRO` e não interrompe o ciclo.
 7. Verifica atualização do módulo se a última checagem tiver mais de 24 h (`UpdateCheckService`, ver [Atualizador embutido](#atualizador-embutido)).
 8. Limpa logs e itens `DONE`/`RESOLVIDO` da fila conforme a retenção configurada.
@@ -513,7 +514,7 @@ Pontos de disparo:
 
 - **Manual, pelo admin**: botão **Enviar por e-mail** na fatura (action `sendEmail`).
 - **Manual, pelo cliente**: botão na fatura e na lista da área do cliente.
-- **Automático**: com `auto_send_nfse_email = 1`, uma vez por nota. Ver [Envio automático](#envio-automático).
+- **Automático**: com `auto_send_nfse_email = 1` ou com o custom field do cliente em "Enviar automaticamente", uma vez por nota. Ver [Envio automático](#envio-automático).
 
 ### Envio automático
 
@@ -537,15 +538,36 @@ O controle é por nota, pela chave de acesso. `NotaRepository::claimAutomaticEma
 
 O resultado fica em `email_automatico_status` (`PROCESSANDO`, `ENVIADO` ou `FALHOU`). Uma falha de e-mail nunca interrompe a emissão nem altera o status da fila.
 
+#### E-mail automático por cliente
+
+Com `auto_email_customfield_id` configurado, o custom field do cliente vale antes de `auto_send_nfse_email` (`AutomaticEmailPolicy::decide()`). O campo é do tipo Drop Down, marcado como Admin Only. O nome sugerido é "Enviar NFS-e por e-mail", mas pode ser outro: o addon identifica o campo pelo id. Só as opções precisam ser exatas:
+
+```
+Não configurado,Enviar automaticamente,Não enviar automaticamente
+```
+
+| Valor do cliente | Efeito |
+|---|---|
+| `Não configurado` ou vazio | Segue `auto_send_nfse_email`. |
+| `Enviar automaticamente` | Envia, mesmo com `auto_send_nfse_email = 0`. |
+| `Não enviar automaticamente` | Não envia, mesmo com `auto_send_nfse_email = 1`. |
+| Outro valor | Segue `auto_send_nfse_email` e registra `EMAIL_NFSE_AUTO_WARNING`. |
+
+- A comparação ignora maiúsculas, acentos e espaços extras, como na emissão automática.
+- Campo apagado no WHMCS: todos seguem `auto_send_nfse_email`, sem log, e a seção **E-mail ao cliente** das Configurações mostra um aviso.
+- Falha ao ler o campo do cliente: o e-mail **não** sai, porque o cliente pode estar em "Não enviar automaticamente". A falha conta como tentativa, vira `EMAIL_NFSE_AUTO_ERROR` e o cron decide de novo na próxima tentativa. A emissão não é afetada.
+- O envio manual não depende deste campo. PDF e XML vão sempre juntos.
+
 Logs:
 
 | Log | Quando |
 |---|---|
 | `EMAIL_NFSE_AUTO_SENT` | E-mail enviado (com a chave e o número da tentativa). |
-| `EMAIL_NFSE_AUTO_ERROR` | Falha no envio, com a próxima tentativa (`proxima_tentativa_at`) ou `null` quando as tentativas acabaram. A falha não vai para as observações da fatura. |
-| `EMAIL_NFSE_AUTO_SKIPPED` | Disparo não enviado com o envio automático ligado. O campo `motivo` traz `ja_enviado_para_chave`, `nota_nao_emitida` ou `nota_sem_chave`. Só é gravado quando a nota passa a `EMITIDA`, nunca a cada consulta, e não é gravado com `ja_enviado_para_chave` na rede de segurança da fila. Com `auto_send_nfse_email = 0`, nada é enviado e nada é registrado. |
+| `EMAIL_NFSE_AUTO_WARNING` | Valor desconhecido no custom field do cliente; vale a configuração global. O valor não é gravado no log. |
+| `EMAIL_NFSE_AUTO_ERROR` | Falha no envio ou na leitura do custom field do cliente, com a próxima tentativa (`proxima_tentativa_at`) ou `null` quando as tentativas acabaram. A falha não vai para as observações da fatura. |
+| `EMAIL_NFSE_AUTO_SKIPPED` | Disparo não enviado com o envio automático ligado, ou impedido pelo custom field do cliente. O campo `motivo` traz `ja_enviado_para_chave`, `nota_nao_emitida`, `nota_sem_chave` ou `cliente_nao_recebe`. Só é gravado quando a nota passa a `EMITIDA` (ou quando uma nova tentativa é cancelada pela regra do cliente), nunca a cada consulta, e não é gravado com `ja_enviado_para_chave` na rede de segurança da fila. Para quem segue a global com `auto_send_nfse_email = 0`, nada é enviado e nada é registrado. |
 
-**Novas tentativas**: depois de uma falha, o módulo agenda até 3 novas tentativas, 15 minutos, 1 hora e 6 horas depois da falha anterior (`email_automatico_tentativas` e `email_automatico_proxima_tentativa_at`; regras em `AutomaticEmailPolicy`). Elas são executadas pelo cron, sob o lock do cron, com um claim próprio (`claimAutomaticEmailRetry()`) que exige a falha da chave atual e a tentativa vencida. Se a última tentativa falhar, a nota fica com `FALHOU` e as notas da fatura indicam o envio manual. Com `auto_send_nfse_email = 0`, as tentativas pendentes ficam paradas. A nota que deixa de estar `EMITIDA` ou ganha chave nova não recebe a tentativa pendente da chave anterior.
+**Novas tentativas**: depois de uma falha, o módulo agenda até 3 novas tentativas, 15 minutos, 1 hora e 6 horas depois da falha anterior (`email_automatico_tentativas` e `email_automatico_proxima_tentativa_at`; regras em `AutomaticEmailPolicy`). Elas são executadas pelo cron, sob o lock do cron, com um claim próprio (`claimAutomaticEmailRetry()`) que exige a falha da chave atual e a tentativa vencida. Se a última tentativa falhar, a nota fica com `FALHOU` e as notas da fatura indicam o envio manual. Para quem segue a global com `auto_send_nfse_email = 0`, as tentativas pendentes ficam paradas. Com o cliente em "Não enviar automaticamente", a tentativa pendente é cancelada (`EMAIL_NFSE_AUTO_SKIPPED`). Nenhum dos dois casos conta no limite de 20 por ciclo: o cron segue para as próximas notas vencidas, e as de outros clientes não ficam travadas. A nota que deixa de estar `EMITIDA` ou ganha chave nova não recebe a tentativa pendente da chave anterior.
 
 O envio manual (admin ou cliente) continua disponível a qualquer momento. Quando ele dá certo, a nova tentativa automática pendente da mesma chave é cancelada, para o cliente não receber o e-mail duas vezes.
 

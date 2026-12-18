@@ -19,6 +19,7 @@ use OpenNfse\Repositories\ServiceNbsCatalogRepository;
 use OpenNfse\Repositories\WhmcsInvoiceRepository;
 use OpenNfse\Repositories\WhmcsPaymentGatewayRepository;
 use OpenNfse\Services\AdminMenuService;
+use OpenNfse\Services\AutomaticEmailPolicy;
 use OpenNfse\Services\CryptoService;
 use OpenNfse\Services\DpsLayoutService;
 use OpenNfse\Services\EmissionPolicyService;
@@ -557,12 +558,13 @@ final class ConfigController
         $this->renderConfigSectionStart('Emissão automática', 'Quando e para quem a NFS-e entra na fila sozinha. O custom field do cliente vale antes do grupo e da regra global.');
         $this->renderAutoEmitPolicyContent($config);
         $this->renderConfigSectionEnd();
-        $this->renderConfigSectionStart('E-mail ao cliente', 'Envio automático do PDF e do XML após a autorização.');
+        $this->renderConfigSectionStart('E-mail ao cliente', 'Envio automático do PDF e do XML após a autorização. O custom field do cliente vale antes da regra global.');
         $this->renderConfigFormTableStart();
         $this->renderSelectRow('auto_send_nfse_email', 'Enviar PDF/XML automaticamente por e-mail?', [
             '1' => 'Sim',
             '0' => 'Não',
         ], (string) ($config['auto_send_nfse_email'] ?? '0'));
+        $this->renderAutoEmailCustomFieldRow($config);
         $this->renderConfigFormTableEnd();
         $this->renderConfigSectionEnd();
         $paneEnd();
@@ -743,17 +745,7 @@ final class ConfigController
             'nfse-auto-emit-groups-row'
         );
 
-        $fieldOptions = ['0' => 'Não usar (desligado)'];
-        $fieldFound = false;
-        foreach ($this->listClientCustomFields() as $field) {
-            $fid = (int) ($field['id'] ?? 0);
-            $fieldFound = $fieldFound || $fid === $customFieldId;
-            $type = (string) ($field['fieldtype'] ?? '');
-            $fieldOptions[(string) $fid] = (string) ($field['fieldname'] ?? '') . ' (#' . $fid . ($type !== '' ? ', ' . $type : '') . ')';
-        }
-        if ($customFieldId > 0 && !$fieldFound) {
-            $fieldOptions[(string) $customFieldId] = '#' . $customFieldId . ' (campo não encontrado)';
-        }
+        [$fieldOptions, $fieldFound] = $this->clientCustomFieldOptions($customFieldId);
         $fieldId = $this->configFieldId('auto_emit_customfield_id');
         $fieldHtml = Ui::select('auto_emit_customfield_id', $fieldOptions, (string) $customFieldId, ['id' => $fieldId], 'nfse-cfg-field');
         if ($customFieldId > 0 && !$fieldFound) {
@@ -800,6 +792,48 @@ final class ConfigController
             . 'if(cf){cf.addEventListener("change",sync);}'
             . 'sync();'
             . '})();</script>';
+    }
+
+    /** Custom field que define, por cliente, o envio automático do e-mail da NFS-e. */
+    private function renderAutoEmailCustomFieldRow(array $config): void
+    {
+        $customFieldId = (int) ($config['auto_email_customfield_id'] ?? 0);
+        [$options, $found] = $this->clientCustomFieldOptions($customFieldId);
+
+        $id = $this->configFieldId('auto_email_customfield_id');
+        $html = Ui::select('auto_email_customfield_id', $options, (string) $customFieldId, ['id' => $id], 'nfse-cfg-field');
+        if ($customFieldId > 0 && !$found) {
+            $html .= Ui::callout('warn', AutomaticEmailPolicy::MSG_CUSTOMFIELD_MISSING, 'Selecione outro campo ou "Não usar (desligado)".');
+        }
+        $html .= '<div class="nfse-form__help">Um campo do cliente pode sobrepor a regra global. O envio manual não muda.</div>';
+        $html .= '<details class="nfse-form__more"><summary>Como criar o campo personalizado</summary><div class="nfse-form__more-body">';
+        $html .= '<div class="nfse-form__help">Crie o campo em Configurações &gt; Campos personalizados do cliente (Setup &gt; Custom Client Fields) com <strong>Field Name: Enviar NFS-e por e-mail</strong> (sugestão: o addon identifica o campo pelo id, não pelo nome) e <strong>Field Type: Drop Down</strong>, marque <strong>Admin Only</strong> (para o cliente não alterar) e use exatamente estas opções, separadas por vírgula:</div>';
+        $html .= '<div class="nfse-cfg-code">' . Ui::h(implode(',', array_keys(AutomaticEmailPolicy::customFieldOptions()))) . '</div>';
+        $html .= '<div class="nfse-form__help">"' . Ui::h(AutomaticEmailPolicy::CF_NAO_CONFIGURADO) . '" ou vazio segue a regra global. Valor diferente dessas opções também, com aviso no log.</div>';
+        $html .= '</div></details>';
+        echo Ui::formRow('Enviar por e-mail de acordo com o custom field do cliente', $html, '', ['id' => $id]);
+    }
+
+    /**
+     * Opções do select de custom field do cliente e se o campo configurado ainda existe.
+     *
+     * @return array{0: array<int|string, string>, 1: bool}
+     */
+    private function clientCustomFieldOptions(int $customFieldId): array
+    {
+        $options = ['0' => 'Não usar (desligado)'];
+        $found = false;
+        foreach ($this->listClientCustomFields() as $field) {
+            $fid = (int) ($field['id'] ?? 0);
+            $found = $found || $fid === $customFieldId;
+            $type = (string) ($field['fieldtype'] ?? '');
+            $options[(string) $fid] = (string) ($field['fieldname'] ?? '') . ' (#' . $fid . ($type !== '' ? ', ' . $type : '') . ')';
+        }
+        if ($customFieldId > 0 && !$found) {
+            $options[(string) $customFieldId] = '#' . $customFieldId . ' (campo não encontrado)';
+        }
+
+        return [$options, $found];
     }
 
     /**
@@ -917,6 +951,10 @@ $queueWaitInterval = (string) ($_POST['queue_wait_status_interval_seconds'] ?? '
         $autoEmitCustomFieldId = trim((string) ($_POST['auto_emit_customfield_id'] ?? '0'));
         if ($autoEmitCustomFieldId === '') {
             $autoEmitCustomFieldId = '0';
+        }
+        $autoEmailCustomFieldId = trim((string) ($_POST['auto_email_customfield_id'] ?? '0'));
+        if ($autoEmailCustomFieldId === '') {
+            $autoEmailCustomFieldId = '0';
         }
 
         $errors = [];
@@ -1038,6 +1076,15 @@ $errors[] = 'Opção inválida para emissão manual de faturas não pagas.';
 if (!in_array($autoSendNfseEmail, ['0', '1'], true)) {
 $errors[] = 'Opção inválida para envio automático de e-mail da NFS-e.';
 }
+        if (!ctype_digit($autoEmailCustomFieldId)) {
+            $errors[] = 'Custom field do envio automático por e-mail inválido.';
+        } elseif (
+            (int) $autoEmailCustomFieldId > 0
+            && (int) $autoEmailCustomFieldId !== (int) ($existingConfig['auto_email_customfield_id'] ?? 0)
+            && !in_array((int) $autoEmailCustomFieldId, array_column($this->listClientCustomFields(), 'id'), true)
+        ) {
+            $errors[] = 'O custom field selecionado para o envio automático por e-mail não existe.';
+        }
         if (($autoEmitOnPayment === '1' || (int) $autoEmitCustomFieldId > 0) && $queueEnabled !== '1') {
             $errors[] = 'Para habilitar emissão automática, habilite também a fila/cron.';
         }
@@ -1143,6 +1190,7 @@ $errors[] = 'Opção inválida para envio automático de e-mail da NFS-e.';
 'allow_manual_unpaid' => (int) $allowManualUnpaid,
             'emit_on_manual_paid' => (int) $emitOnManualPaid,
 'auto_send_nfse_email' => (int) $autoSendNfseEmail,
+            'auto_email_customfield_id' => (int) $autoEmailCustomFieldId,
 'queue_wait_status_interval_seconds' => (int) $queueWaitInterval,
             'queue_done_retention_days' => (int) $queueDoneRetentionDays,
             'logs_retention_days' => (int) $logsRetentionDays,

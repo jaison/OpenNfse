@@ -565,7 +565,7 @@ final class EmissionPolicyService
      * na faixa ASCII, sem influência do locale. O espaço não separável (U+00A0) conta como espaço.
      * Com UTF-8 inválido, o preg_* devolve null e a etapa é pulada, sem quebrar.
      */
-    private static function normalizeText(string $value): string
+    public static function normalizeText(string $value): string
     {
         $value = preg_replace('/\p{Mn}+/u', '', $value) ?? $value;
         $value = strtr($value, self::ACCENT_MAP);

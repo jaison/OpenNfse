@@ -73,6 +73,15 @@ final class Capsule
     /** @var array<string, array<int, array<string, mixed>>> igualdades simples recebidas por where(), por tabela */
     public static array $wheres = [];
 
+    /**
+     * Tabelas em que get(), first() e update() aplicam de verdade filtros, ordem e limite, e update() altera $rows.
+     * @var array<int, string>
+     */
+    public static array $liveTables = [];
+
+    /** @var array<string, \Throwable> erro lançado por first(), por tabela */
+    public static array $firstErrors = [];
+
     public static function connection(): CapsuleConnectionStub
     {
         return new CapsuleConnectionStub();
@@ -80,6 +89,8 @@ final class Capsule
 
     public static function reset(): void
     {
+        self::$liveTables = [];
+        self::$firstErrors = [];
         self::$inserts = [];
         self::$deletes = [];
         self::$updates = [];
@@ -109,12 +120,78 @@ final class CapsuleQueryStub
     /** @var array<string, mixed> igualdades simples recebidas por where(), usadas só por exists() */
     private array $equals = [];
 
+    /** @var array<int, array{0: string, 1: \Closure}> condições (and/or) usadas só em Capsule::$liveTables */
+    private array $conditions = [];
+
+    private ?string $liveOrder = null;
+
+    private ?int $liveLimit = null;
+
     public function __construct(private string $table)
     {
     }
 
+    private function isLive(): bool
+    {
+        return in_array($this->table, Capsule::$liveTables, true);
+    }
+
+    private function addCondition(string $boolean, array $args): void
+    {
+        if ($args[0] instanceof \Closure) {
+            $nested = new self($this->table);
+            $args[0]($nested);
+            $this->conditions[] = [$boolean, static fn (array $row): bool => $nested->matchesLive($row)];
+            return;
+        }
+        $column = $args[0];
+        $operator = count($args) === 3 ? $args[1] : '=';
+        $value = $args[count($args) - 1];
+        $this->conditions[] = [$boolean, static function (array $row) use ($column, $operator, $value): bool {
+            $current = $row[$column] ?? null;
+            return $current !== null && match ($operator) {
+                '=' => (string) $current === (string) $value,
+                '<>' => (string) $current !== (string) $value,
+                '<=' => (string) $current <= (string) $value,
+            };
+        }];
+    }
+
+    private function matchesLive(array $row): bool
+    {
+        $result = true;
+        foreach ($this->conditions as $i => [$boolean, $test]) {
+            $result = $boolean === 'or' && $i > 0 ? ($result || $test($row)) : ($result && $test($row));
+        }
+        return $result;
+    }
+
+    /** @return array<int, object> */
+    private function liveRows(): array
+    {
+        $rows = array_values(array_filter(
+            Capsule::$rows[$this->table] ?? [],
+            fn (object $row): bool => $this->matchesLive((array) $row)
+        ));
+        if ($this->liveOrder !== null) {
+            $column = $this->liveOrder;
+            usort($rows, static fn (object $a, object $b): int => $a->$column <=> $b->$column);
+        }
+        return array_slice($rows, 0, $this->liveLimit);
+    }
+
+    public function whereColumn(string $first, string $second): self
+    {
+        $this->conditions[] = ['and', static fn (array $row): bool => isset($row[$first], $row[$second])
+            && $row[$first] === $row[$second]];
+        return $this;
+    }
+
     public function where(...$args): self
     {
+        if ($this->isLive()) {
+            $this->addCondition('and', $args);
+        }
         if (count($args) === 1 && $args[0] instanceof \Closure) {
             Capsule::$whereClosures[$this->table][] = $args[0];
         } elseif (count($args) === 2 && is_string($args[0]) && is_scalar($args[1])) {
@@ -129,11 +206,13 @@ final class CapsuleQueryStub
 
     public function orderBy(...$args): self
     {
+        $this->liveOrder = (string) $args[0];
         return $this;
     }
 
     public function limit(...$args): self
     {
+        $this->liveLimit = (int) $args[0];
         return $this;
     }
 
@@ -151,12 +230,14 @@ final class CapsuleQueryStub
     public function whereNotIn(string $column, array $values): self
     {
         Capsule::$whereNotIns[$this->table][] = [$column, $values];
+        $this->conditions[] = ['and', static fn (array $row): bool => !in_array($row[$column] ?? null, $values)];
 
         return $this;
     }
 
     public function whereNull(...$args): self
     {
+        $this->conditions[] = ['and', static fn (array $row): bool => ($row[$args[0]] ?? null) === null];
         return $this;
     }
 
@@ -210,6 +291,7 @@ final class CapsuleQueryStub
 
     public function whereNotNull(...$args): self
     {
+        $this->conditions[] = ['and', static fn (array $row): bool => ($row[$args[0]] ?? null) !== null];
         return $this;
     }
 
@@ -225,6 +307,9 @@ final class CapsuleQueryStub
 
     public function orWhere(...$args): self
     {
+        if ($this->isLive()) {
+            $this->addCondition('or', $args);
+        }
         return $this;
     }
 
@@ -242,6 +327,12 @@ final class CapsuleQueryStub
     /** Primeira linha compatível com as igualdades simples do where(). */
     public function first(): ?object
     {
+        if (isset(Capsule::$firstErrors[$this->table])) {
+            throw Capsule::$firstErrors[$this->table];
+        }
+        if ($this->isLive()) {
+            return $this->liveRows()[0] ?? null;
+        }
         foreach (Capsule::$rows[$this->table] ?? [] as $row) {
             if ($this->matchesEquals((array) $row)) {
                 return $row;
@@ -254,6 +345,9 @@ final class CapsuleQueryStub
     {
         if (Capsule::$getError !== null) {
             throw Capsule::$getError;
+        }
+        if ($this->isLive()) {
+            return $this->liveRows();
         }
 
         return Capsule::$rows[$this->table] ?? [];
@@ -293,6 +387,15 @@ final class CapsuleQueryStub
     public function update(array $data): int
     {
         Capsule::$updates[$this->table][] = $data;
+        if ($this->isLive()) {
+            $rows = $this->liveRows();
+            foreach ($rows as $row) {
+                foreach ($data as $column => $value) {
+                    $row->$column = $value === $column . ' + 1' ? (int) $row->$column + 1 : $value;
+                }
+            }
+            return count($rows);
+        }
         return Capsule::$updateResult;
     }
 
