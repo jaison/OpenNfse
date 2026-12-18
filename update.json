@@ -1,12 +1,12 @@
 {
   "module": "OpenNfse",
-  "latest_version": "1.0.18",
-  "release_date": "2026-12-16",
-  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.18",
-  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.18",
-  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.18/OpenNfse-1.0.18.zip",
-  "package_sha256": "da7eea0cd697ceb5b865b49bd3094e7fd8add30504fe118f6117c2da7c2bc0dc",
+  "latest_version": "1.0.19",
+  "release_date": "2026-12-18",
+  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.19",
+  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.19",
+  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.19/OpenNfse-1.0.19.zip",
+  "package_sha256": "2278a6bdf37b76cd7998c5eb443498ff055d2060f957894e2b68bbb6764270fe",
   "minimum_whmcs": "8.13.0",
   "minimum_php": "8.1",
-  "message": "Leiaute NT 009 v1.02 (pacote 20261208) e Relatórios reorganizados: nova página Resumo no estilo do Dashboard, páginas internas com abas e o Fechamento contábil com o ZIP de XMLs do mês anterior a um clique, registrando quem baixou. Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.18.zip do release."
+  "message": "E-mail automático da NFS-e por cliente: um custom field do cliente define se o PDF e o XML saem por e-mail após a autorização e vale antes da opção global. Sem campo selecionado, nada muda. Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.19.zip do release."
 }
