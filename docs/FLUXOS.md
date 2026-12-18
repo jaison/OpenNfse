@@ -540,7 +540,7 @@ O resultado fica em `email_automatico_status` (`PROCESSANDO`, `ENVIADO` ou `FALH
 
 #### E-mail automático por cliente
 
-Com `auto_email_customfield_id` configurado, o custom field do cliente vale antes de `auto_send_nfse_email` (`AutomaticEmailPolicy::decide()`). O campo é do tipo Drop Down, marcado como Admin Only, com estas opções:
+Com `auto_email_customfield_id` configurado, o custom field do cliente vale antes de `auto_send_nfse_email` (`AutomaticEmailPolicy::decide()`). O campo é do tipo Drop Down, marcado como Admin Only. O nome sugerido é "Enviar NFS-e por e-mail", mas pode ser outro: o addon identifica o campo pelo id. Só as opções precisam ser exatas:
 
 ```
 Não configurado,Enviar automaticamente,Não enviar automaticamente

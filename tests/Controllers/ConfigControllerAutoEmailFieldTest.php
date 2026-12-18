@@ -57,6 +57,10 @@ final class ConfigControllerAutoEmailFieldTest extends TestCase
         $this->assertStringContainsString('E-mail &lt;NFS-e&gt; (#50, dropdown)', $html);
         $this->assertStringContainsString('Não configurado,Enviar automaticamente,Não enviar automaticamente', $html);
         $this->assertStringContainsString('<strong>Admin Only</strong>', $html);
+        $this->assertStringContainsString(
+            '<strong>Field Name: Enviar NFS-e por e-mail</strong> (sugestão: o addon identifica o campo pelo id, não pelo nome)',
+            $html
+        );
         $this->assertStringNotContainsString(AutomaticEmailPolicy::MSG_CUSTOMFIELD_MISSING, $html);
     }
 

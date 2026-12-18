@@ -807,7 +807,7 @@ final class ConfigController
         }
         $html .= '<div class="nfse-form__help">Um campo do cliente pode sobrepor a regra global. O envio manual não muda.</div>';
         $html .= '<details class="nfse-form__more"><summary>Como criar o campo personalizado</summary><div class="nfse-form__more-body">';
-        $html .= '<div class="nfse-form__help">Crie o campo em Configurações &gt; Campos personalizados do cliente (Setup &gt; Custom Client Fields) com <strong>Field Type: Drop Down</strong>, marque <strong>Admin Only</strong> (para o cliente não alterar) e use exatamente estas opções, separadas por vírgula:</div>';
+        $html .= '<div class="nfse-form__help">Crie o campo em Configurações &gt; Campos personalizados do cliente (Setup &gt; Custom Client Fields) com <strong>Field Name: Enviar NFS-e por e-mail</strong> (sugestão: o addon identifica o campo pelo id, não pelo nome) e <strong>Field Type: Drop Down</strong>, marque <strong>Admin Only</strong> (para o cliente não alterar) e use exatamente estas opções, separadas por vírgula:</div>';
         $html .= '<div class="nfse-cfg-code">' . Ui::h(implode(',', array_keys(AutomaticEmailPolicy::customFieldOptions()))) . '</div>';
         $html .= '<div class="nfse-form__help">"' . Ui::h(AutomaticEmailPolicy::CF_NAO_CONFIGURADO) . '" ou vazio segue a regra global. Valor diferente dessas opções também, com aviso no log.</div>';
         $html .= '</div></details>';
