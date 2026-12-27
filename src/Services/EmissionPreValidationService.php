@@ -6,6 +6,7 @@ namespace OpenNfse\Services;
 
 use OpenNfse\Exceptions\NfseValidationException;
 use OpenNfse\Helpers\DocumentoFiscal;
+use OpenNfse\Helpers\TextoLatino;
 use OpenNfse\Repositories\WhmcsCustomerRepository;
 
 final class EmissionPreValidationService
@@ -84,6 +85,8 @@ final class EmissionPreValidationService
         }
         if ($tomadorNome === '') {
             $errors[] = 'nome ou razão social do tomador não informado';
+        } elseif (TextoLatino::converter($tomadorNome) === '') {
+            $errors[] = 'nome do tomador sem caracteres aceitos pela NFS-e (use letras latinas no cadastro do cliente)';
         }
 
         if (trim((string) ($client['email'] ?? '')) === '') {
@@ -105,17 +108,19 @@ final class EmissionPreValidationService
                 }
             }
         } else {
-            if (trim((string) ($client['address1'] ?? '')) === '') {
-                $errors[] = 'logradouro do tomador no exterior não informado';
-            }
-            if (trim((string) ($client['city'] ?? '')) === '') {
-                $errors[] = 'cidade do tomador no exterior não informada';
-            }
-            if (trim((string) ($client['state'] ?? '')) === '') {
-                $errors[] = 'estado ou província do tomador no exterior não informado';
-            }
-            if (trim((string) ($client['postcode'] ?? '')) === '') {
-                $errors[] = 'código postal do tomador no exterior não informado';
+            $obrigatorios = [
+                'address1' => ['logradouro do tomador', 'logradouro do tomador no exterior não informado'],
+                'city' => ['cidade do tomador', 'cidade do tomador no exterior não informada'],
+                'state' => ['estado ou província do tomador', 'estado ou província do tomador no exterior não informado'],
+                'postcode' => ['código postal do tomador', 'código postal do tomador no exterior não informado'],
+            ];
+            foreach ($obrigatorios as $campo => [$rotulo, $naoInformado]) {
+                $valor = trim((string) ($client[$campo] ?? ''));
+                if ($valor === '') {
+                    $errors[] = $naoInformado;
+                } elseif (TextoLatino::converter($valor) === '') {
+                    $errors[] = $rotulo . ' sem caracteres aceitos pela NFS-e (use letras latinas no cadastro do cliente)';
+                }
             }
         }
 

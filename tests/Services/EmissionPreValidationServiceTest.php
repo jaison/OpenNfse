@@ -78,4 +78,31 @@ final class EmissionPreValidationServiceTest extends TestCase
         $msg = self::mensagemPreventiva(['cnpj_emissor' => '12ABC34501DE35', 'dps_leiaute' => 'pre_nt009']);
         self::assertStringContainsString('O CNPJ alfanumérico do emissor só é aceito no leiaute da NT 009', $msg);
     }
+
+    public function testTomadorSemCaracteresAceitos(): void
+    {
+        $client = [
+            'companyname' => '★★', 'country' => 'US',
+            'address1' => '★', 'city' => '★', 'state' => '★', 'postcode' => '★',
+        ];
+        try {
+            (new EmissionPreValidationService())->validate([], [], [], $client);
+            $this->fail('Esperava a validação preventiva geral.');
+        } catch (NfseValidationException $e) {
+            foreach (['nome', 'logradouro', 'cidade', 'estado ou província', 'código postal'] as $campo) {
+                $this->assertStringContainsString($campo . ' do tomador sem caracteres aceitos pela NFS-e', $e->getMessage());
+            }
+        }
+
+        $cirilico = [
+            'firstname' => 'Иван', 'lastname' => 'Петренко', 'country' => 'UA',
+            'address1' => 'Крещатик 22', 'city' => 'Київ', 'state' => 'Київ', 'postcode' => '01001',
+        ];
+        try {
+            (new EmissionPreValidationService())->validate([], [], [], $cirilico);
+            $this->fail('Esperava a validação preventiva geral.');
+        } catch (NfseValidationException $e) {
+            $this->assertStringNotContainsString('sem caracteres aceitos', $e->getMessage());
+        }
+    }
 }

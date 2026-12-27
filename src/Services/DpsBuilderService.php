@@ -11,6 +11,7 @@ use OpenNfse\Helpers\BacenCurrency;
 use OpenNfse\Helpers\BrasiliaTime;
 use OpenNfse\Helpers\DocumentoFiscal;
 use OpenNfse\Helpers\EnderecoParser;
+use OpenNfse\Helpers\TextoLatino;
 use WHMCS\Database\Capsule;
 
 final class DpsBuilderService
@@ -167,6 +168,9 @@ final class DpsBuilderService
             $cep = preg_replace('/\D/', '', (string) ($client['postcode'] ?? ''));
             if ($cep) {
                 [$logradouro, $numero, $complemento, $bairro] = $this->montarEnderecoTomador($client, $config);
+                if ($logradouro === '' && trim((string) ($client['address1'] ?? '')) !== '') {
+                    throw new NfseValidationException(self::semCaracteresAceitos('Logradouro do tomador'));
+                }
                 $tomadorCodigoIbge = null;
                 $cidade = (string) ($client['city'] ?? '');
                 $uf = (string) ($client['state'] ?? '');
@@ -190,21 +194,24 @@ final class DpsBuilderService
             $toma['cNaoNIF'] = '2';
 
             [$logradouro, $numero, $complemento, $bairro] = $this->montarEnderecoTomador($client, $config);
-            $cidade = trim((string) ($client['city'] ?? ''));
-            $estado = trim((string) ($client['state'] ?? ''));
-            $endPost = trim((string) ($client['postcode'] ?? ''));
+            $cidade = TextoLatino::converter((string) ($client['city'] ?? ''));
+            $estado = TextoLatino::converter((string) ($client['state'] ?? ''));
+            $endPost = TextoLatino::converter((string) ($client['postcode'] ?? ''));
 
-            if ($logradouro === '') {
-                throw new NfseValidationException('Logradouro do tomador não informado.');
-            }
-            if ($cidade === '') {
-                throw new NfseValidationException('Cidade do tomador (exterior) não informada.');
-            }
-            if ($estado === '') {
-                throw new NfseValidationException('Estado/Província do tomador (exterior) não informado.');
-            }
-            if ($endPost === '') {
-                throw new NfseValidationException('Código postal do tomador (exterior) não informado.');
+            // Campo vazio no cadastro e campo que não sobrou nada após a conversão têm mensagens diferentes.
+            $obrigatorios = [
+                'address1' => [$logradouro, 'Logradouro do tomador não informado.', 'Logradouro do tomador'],
+                'city' => [$cidade, 'Cidade do tomador (exterior) não informada.', 'Cidade do tomador'],
+                'state' => [$estado, 'Estado/Província do tomador (exterior) não informado.', 'Estado/Província do tomador'],
+                'postcode' => [$endPost, 'Código postal do tomador (exterior) não informado.', 'Código postal do tomador'],
+            ];
+            foreach ($obrigatorios as $campo => [$valor, $naoInformado, $rotulo]) {
+                if ($valor !== '') {
+                    continue;
+                }
+                throw new NfseValidationException(
+                    trim((string) ($client[$campo] ?? '')) === '' ? $naoInformado : self::semCaracteresAceitos($rotulo)
+                );
             }
 
             $toma['end'] = [
@@ -501,18 +508,26 @@ final class DpsBuilderService
 
     private function resolveTomadorNome(array $client): string
     {
-        $company = trim((string) ($client['companyname'] ?? ''));
-        if ($company !== '') {
-            return $company;
+        $name = trim((string) ($client['companyname'] ?? ''));
+        if ($name === '') {
+            $first = trim((string) ($client['firstname'] ?? ''));
+            $last = trim((string) ($client['lastname'] ?? ''));
+            $name = trim($first . ' ' . $last);
         }
-
-        $first = trim((string) ($client['firstname'] ?? ''));
-        $last = trim((string) ($client['lastname'] ?? ''));
-        $name = trim($first . ' ' . $last);
         if ($name === '') {
             throw new NfseValidationException('Nome do tomador não informado.');
         }
+
+        $name = TextoLatino::converter($name);
+        if ($name === '') {
+            throw new NfseValidationException(self::semCaracteresAceitos('Nome do tomador'));
+        }
         return $name;
+    }
+
+    private static function semCaracteresAceitos(string $campo): string
+    {
+        return $campo . ' sem caracteres aceitos pela NFS-e (use letras latinas no cadastro do cliente).';
     }
 
     private function buildDescricao(array $invoice, array $items): string
@@ -555,19 +570,21 @@ final class DpsBuilderService
      */
     private function montarEnderecoTomador(array $client, array $config): array
     {
-        [$logradouro, $numero, $resto] = EnderecoParser::separarNumero((string) ($client['address1'] ?? ''));
-        $numero ??= (string) ($config['tomador_numero_padrao'] ?? 'S/N');
-        $address2 = trim((string) ($client['address2'] ?? ''));
+        [$logradouro, $numero, $resto] = EnderecoParser::separarNumero(
+            TextoLatino::converter((string) ($client['address1'] ?? ''))
+        );
+        $numero ??= TextoLatino::converter((string) ($config['tomador_numero_padrao'] ?? 'S/N'));
+        $address2 = TextoLatino::converter((string) ($client['address2'] ?? ''));
 
         if (TomadorBairroService::origem($config) === TomadorBairroService::ORIGEM_CUSTOMFIELD) {
-            $bairro = trim((string) ($client[TomadorBairroService::CLIENT_KEY] ?? ''));
+            $bairro = TextoLatino::converter((string) ($client[TomadorBairroService::CLIENT_KEY] ?? ''));
             $partesComplemento = [$resto, $address2];
         } else {
             $bairro = $address2;
             $partesComplemento = [$resto];
         }
         if ($bairro === '') {
-            $bairro = trim((string) ($config['tomador_bairro_padrao'] ?? ''));
+            $bairro = TextoLatino::converter((string) ($config['tomador_bairro_padrao'] ?? ''));
         }
 
         $complemento = implode(' - ', array_filter($partesComplemento, static fn (string $parte): bool => $parte !== ''));

@@ -45,6 +45,8 @@ Endereço do tomador (Brasil e exterior), código em `DpsBuilderService` e [`End
   - Com a origem vazia, usa `tomador_bairro_padrao`.
 - Tamanhos máximos do leiaute: `xLgr` 255, `nro` 60, `xCpl` 156, `xBairro` 60 (o excesso é cortado).
 
+Nome e endereço do tomador em outro alfabeto: o leiaute só aceita Latin-1, então `TextoLatino` romaniza cirílico e grego (e, com a extensão `intl`, os demais alfabetos) antes de montar a DPS, sem mexer nos acentos do português. Se não sobrar nada no nome, no logradouro ou, no exterior, na cidade, no estado ou no código postal, a emissão é bloqueada.
+
 Tomador no exterior:
 
 - `address1`, `city`, `state` e `postcode` são obrigatórios e vão para `endExt` (`cPais`, `xCidade`, `xEstProvReg`, `cEndPost`).
