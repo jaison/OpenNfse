@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenNfse\Tests\Services;
 
+use OpenNfse\Exceptions\NfseValidationException;
 use OpenNfse\Helpers\AddonVersion;
 use OpenNfse\Services\DpsBuilderService;
 use OpenNfse\Services\DpsLayoutService;
@@ -327,5 +328,55 @@ final class DpsBuilderServiceTest extends TestCase
             '<xLgr>Market Street</xLgr><nro>500</nro><xCpl>Suite 12 - Floor 3</xCpl><xBairro>CENTRO</xBairro>',
             $end
         );
+    }
+
+    public function testTomadorExteriorEmCirilicoVaiRomanizado(): void
+    {
+        Capsule::$rows['tblcurrencies'] = [(object) ['code' => 'USD']];
+        $client = $this->clienteExterior([]);
+        $client = [
+            'companyname' => '', 'firstname' => 'Иван', 'lastname' => 'Петренко', 'country' => 'UA',
+            'address1' => 'ул. Крещатик, 22', 'address2' => 'Печерск',
+            'city' => 'Київ', 'state' => 'Київська область', 'postcode' => '01001',
+        ] + $client;
+
+        $xml = $this->buildXml($this->configComPadroes(), $client, '100.00', '');
+
+        $this->assertStringContainsString('<xNome>Ivan Petrenko</xNome>', $xml);
+        $end = $this->enderecoTomador($xml);
+        $this->assertStringContainsString('<xCidade>Kiyiv</xCidade><xEstProvReg>Kiyivska oblast</xEstProvReg>', $end);
+        $this->assertStringContainsString('<xLgr>ul. Kreshchatik</xLgr><nro>22</nro><xBairro>Pechersk</xBairro>', $end);
+        preg_match('#<toma>.*?</toma>#s', $xml, $toma);
+        $this->assertDoesNotMatchRegularExpression('/[^\x{0020}-\x{00FF}]/u', $toma[0]);
+    }
+
+    public function testNomeSemNadaConvertivelBloqueia(): void
+    {
+        $this->expectException(NfseValidationException::class);
+        $this->expectExceptionMessage('Nome do tomador sem caracteres aceitos pela NFS-e');
+
+        $this->buildXml($this->configComPadroes(), ['companyname' => '★★★'] + $this->clienteExterior(), '100.00', '');
+    }
+
+    /**
+     * @dataProvider camposDoExterior
+     */
+    public function testEnderecoExteriorSemNadaConvertivelBloqueia(string $campo, string $mensagem): void
+    {
+        $this->expectException(NfseValidationException::class);
+        $this->expectExceptionMessage($mensagem . ' sem caracteres aceitos pela NFS-e');
+
+        $this->buildXml($this->configComPadroes(), [$campo => '★★'] + $this->clienteExterior(), '100.00', '');
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function camposDoExterior(): array
+    {
+        return [
+            'logradouro' => ['address1', 'Logradouro do tomador'],
+            'cidade' => ['city', 'Cidade do tomador'],
+            'estado' => ['state', 'Estado/Província do tomador'],
+            'código postal' => ['postcode', 'Código postal do tomador'],
+        ];
     }
 }
