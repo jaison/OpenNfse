@@ -1,12 +1,12 @@
 {
   "module": "OpenNfse",
-  "latest_version": "1.0.19",
-  "release_date": "2026-12-18",
-  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.19",
-  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.19",
-  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.19/OpenNfse-1.0.19.zip",
-  "package_sha256": "2278a6bdf37b76cd7998c5eb443498ff055d2060f957894e2b68bbb6764270fe",
+  "latest_version": "1.0.20",
+  "release_date": "2026-12-27",
+  "download_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.20",
+  "changelog_url": "https://github.com/jaison/OpenNfse/releases/tag/v1.0.20",
+  "package_url": "https://github.com/jaison/OpenNfse/releases/download/v1.0.20/OpenNfse-1.0.20.zip",
+  "package_sha256": "57065888d79fd5faaa8d78abb595248730eb051303c0c9fd02c180995a4da25a",
   "minimum_whmcs": "8.13.0",
   "minimum_php": "8.1",
-  "message": "E-mail automático da NFS-e por cliente: um custom field do cliente define se o PDF e o XML saem por e-mail após a autorização e vale antes da opção global. Sem campo selecionado, nada muda. Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.19.zip do release."
+  "message": "Nome e endereço do tomador em outros alfabetos (como cirílico) passam a ser convertidos para letras latinas antes do envio, evitando a recusa E1235 da SEFIN. Na 1.0.x, atualize por Configurações > Atualizações > Atualizar agora. Em versões anteriores, apague a pasta modules/addons/OpenNfse e envie a nova, do arquivo OpenNfse-1.0.20.zip do release."
 }
